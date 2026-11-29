@@ -20,7 +20,8 @@ if TYPE_CHECKING:
     from .device_laundry import HaierLaundry
 
 EVENT_TYPE = "haier_evo_laundry_event"
-EVENT_TYPES = ["program_finished", "cycle_ended", "program_cancelled", "care_started", "care_finished", "error", "error_cleared"]
+DRUM_CLEAN_REMINDER = "drum_clean_reminder"
+EVENT_TYPES = [DRUM_CLEAN_REMINDER, "program_finished", "cycle_ended", "program_cancelled", "care_started", "care_finished", "error", "error_cleared"]
 FINISH_CONFIRM_SECONDS = 10
 
 
@@ -233,8 +234,14 @@ class LaundryEvents:
         self._observe_care()
 
     @callback
+    def remind_drum_clean(self, notification_id: str, title: str, message: str) -> None:
+        self._fire(DRUM_CLEAN_REMINDER, notification_id=notification_id, title=title, message=message)
+
+    @callback
     def _fire(self, event_type: str, **extra: str) -> None:
-        latest = self._latest
+        if self._closed:
+            return
+        latest = self._latest if event_type != DRUM_CLEAN_REMINDER else {"program": None, "errors": []}
         if latest is None:
             return
         devices = dr.async_entries_for_config_entry(dr.async_get(self.hass), self._entry_id) if self._entry_id else ()
@@ -246,7 +253,7 @@ class LaundryEvents:
             "name": self.device.device_name,
             "model": self.device.device_model,
             "kind": "dryer" if self.device.is_dryer else "washer",
-            "program": latest["program"] or self._last_program,
+            "program": (latest["program"] or self._last_program) if event_type != DRUM_CLEAN_REMINDER else None,
             "errors": deepcopy(latest["errors"]),
             "laundry_ready": self.laundry_ready,
             **extra,

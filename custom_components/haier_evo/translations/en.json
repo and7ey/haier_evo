@@ -140,6 +140,7 @@
                         "name": "Event",
                         "state": {
                             "program_finished": "Program finished",
+                            "drum_clean_reminder": "Drum cleaning reminder",
                             "cycle_ended": "Activity ended",
                             "program_cancelled": "Program cancelled",
                             "care_started": "Post-program care started",
@@ -319,10 +320,12 @@
                 "title": "Haier Evo settings",
                 "description": "Control of washing machines and dryers is a beta: it has not been checked on a real machine yet. When it is on, every machine gets a program to start and the buttons Start, Pause, Resume and Cancel program. A command goes out only while remote control is on at the machine.",
                 "data": {
-                    "laundry_control": "Control of washing machines and dryers (beta)"
+                    "laundry_control": "Control of washing machines and dryers (beta)",
+                    "drum_clean_reminders": "Drum cleaning reminders"
                 },
                 "data_description": {
-                    "laundry_control": "Off: the machines are only shown, nothing is sent to them."
+                    "laundry_control": "Off: the machines are only shown, nothing is sent to them.",
+                    "drum_clean_reminders": "Checks the Evo inbox for new reminders. The Evo app continues to receive its own notifications."
                 }
             }
         }
