@@ -487,6 +487,47 @@ class HaierClient:
 
         return await self._async_retrying(get, idempotent=True)
 
+    async def _async_post_washer_program(self, mac: str, suffix: str, payload: dict) -> Any:
+        token = await self.async_get_token()
+        url = C.API_WASHER_PROGRAM.format(mac=quote(mac, safe=":")) + suffix
+
+        async def post() -> Any:
+            async with self._session.post(
+                url, json=payload, headers=self._headers(token), timeout=_timeout(), allow_redirects=False,
+            ) as response:
+                if response.status == 429:
+                    raise HaierRateLimitError(_retry_after(response, C.LOGIN_LIMIT_429))
+                if 400 <= response.status < 500 and response.status != 408:
+                    try:
+                        body = await response.json(content_type=None)
+                    except (ValueError, ClientError):
+                        body = None
+                    error = body.get("error") if isinstance(body, dict) else None
+                    message = error.get("message") if isinstance(error, dict) else None
+                    if isinstance(message, str) and message.strip():
+                        raise HaierApiError(" ".join(message.strip().split())[:250])
+                    raise HaierApiError(f"HTTP {response.status}")
+                if not 200 <= response.status < 300:
+                    raise HaierConnectionError(f"HTTP {response.status}")
+                if suffix:
+                    return None  # The device can acknowledge with HTTP 204.
+                try:
+                    return await response.json(content_type=None)
+                except ValueError:
+                    raise HaierConnectionError("Evo did not return a prepared program") from None
+
+        return await self._async_retrying(post, idempotent=False)
+
+    async def async_prepare_washer_program(self, mac: str, template_id: str, config: dict) -> str:
+        data = await self._async_post_washer_program(mac, "", {"templateId": template_id, "config": config})
+        program_id = data.get("id") if isinstance(data, dict) else None
+        if not isinstance(program_id, str) or not program_id.strip() or program_id == template_id:
+            raise HaierConnectionError("Evo did not return a prepared program")
+        return program_id
+
+    async def async_start_washer_program(self, mac: str, program_id: str, operation: dict) -> None:
+        await self._async_post_washer_program(mac, "/start", {"id": program_id, "groupCommandRequest": operation})
+
     async def async_get_devices_page(self) -> dict:
         data = await self.async_get(self._url(C.API_DEVICES))
         data = (data or {}).get("data") if isinstance(data, dict) else None

@@ -201,6 +201,15 @@
         "laundry_busy": {
             "message": "{device}: предыдущая команда ещё выполняется"
         },
+        "laundry_evo_prepare_failed": {
+            "message": "EVA не подготовила программу для {device}. {reason}"
+        },
+        "laundry_evo_start_rejected": {
+            "message": "EVA отклонила запуск {device}. {reason}"
+        },
+        "laundry_evo_start_uncertain": {
+            "message": "EVA не подтвердила запуск {device}. Проверьте состояние машины перед повтором."
+        },
         "laundry_start_pending": {
             "message": "{device}: старт ещё не подтверждён. Проверьте машину перед повтором; новый запуск станет доступен после свежего статуса ожидания или через две минуты"
         },
