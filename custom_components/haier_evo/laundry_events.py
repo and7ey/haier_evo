@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
 EVENT_TYPE = "haier_evo_laundry_event"
 DRUM_CLEAN_REMINDER = "drum_clean_reminder"
-EVENT_TYPES = [DRUM_CLEAN_REMINDER, "program_finished", "cycle_ended", "program_cancelled", "care_started", "care_finished", "error", "error_cleared"]
+EVENT_TYPES = ["program_finished", "cycle_ended", "program_cancelled", "care_started", "care_finished", "error", "error_cleared"]
 FINISH_CONFIRM_SECONDS = 10
 
 

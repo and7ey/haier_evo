@@ -9,11 +9,13 @@ from unittest.mock import AsyncMock
 
 import pytest
 from homeassistant.core import callback
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.util import dt as dt_util
 
 from custom_components.haier_evo import const as C
 from custom_components.haier_evo import maintenance
-from custom_components.haier_evo.client import HaierConnectionError, HaierRateLimitError
+from custom_components.haier_evo.client import HaierClient, HaierConnectionError, HaierRateLimitError
 from custom_components.haier_evo.laundry_events import EVENT_TYPE
 
 from . import test_devices as base
@@ -132,3 +134,129 @@ async def test_option_wires_one_account_feed_when_two_washers_exist(hass, aiocli
         run.assert_awaited_once()
     finally:
         await base.stop(hass, entry)
+
+async def test_catch_up_reads_the_fourth_page_once(hass, aioclient_mock, ws_factory, events):
+    entry = await base.start(hass, aioclient_mock, ws_factory, base.LAUNDRY)
+    try:
+        now = dt_util.utcnow()
+        previous = now - timedelta(hours=1)
+        washer = base.device_by_mac(entry, base.HW90["device_id"])
+        for number in range(1, 4):
+            aioclient_mock.get(feed_url(number), json=page(
+                notification(f"other-{number}", now - timedelta(minutes=number), washer.device_id, type="OFFERS"),
+                last=4,
+            ))
+        aioclient_mock.get(feed_url(4), json=page(
+            notification("after-outage", now - timedelta(minutes=20), washer.device_id), last=4,
+        ))
+        feed = maintenance.DrumCleanFeed(entry.runtime_data, entry)
+        seen = {}
+        await feed.async_poll(previous, previous, seen, now)
+        await feed.async_poll(previous, now, seen, now + timedelta(minutes=5))
+        await hass.async_block_till_done()
+        assert [event["notification_id"] for event in events] == ["after-outage"]
+    finally:
+        await base.stop(hass, entry)
+
+
+async def test_invalid_calendar_date_does_not_stop_following_polls(hass, aioclient_mock, ws_factory, events):
+    entry = await base.start(hass, aioclient_mock, ws_factory, base.LAUNDRY)
+    try:
+        now = dt_util.utcnow()
+        enabled = now - timedelta(minutes=5)
+        washer = base.device_by_mac(entry, base.HW90["device_id"])
+        malformed = {**notification("invalid", now, washer.device_id), "date": "2026-02-30T12:00:00Z"}
+        first = notification("first", now - timedelta(minutes=1), washer.device_id)
+        aioclient_mock.get(feed_url(1), json=page(malformed, first))
+        feed = maintenance.DrumCleanFeed(entry.runtime_data, entry)
+        seen = {}
+        await feed.async_poll(enabled, enabled, seen, now)
+        aioclient_mock.clear_requests()
+        aioclient_mock.get(feed_url(1), json=page(
+            notification("second", now + timedelta(minutes=1), washer.device_id), malformed, first,
+        ))
+        await feed.async_poll(enabled, now, seen, now + timedelta(minutes=5))
+        await hass.async_block_till_done()
+        assert [event["notification_id"] for event in events] == ["first", "second"]
+    finally:
+        await base.stop(hass, entry)
+
+
+async def test_cached_washer_records_each_reminder_in_the_event_entity(
+    hass, aioclient_mock, ws_factory, events, monkeypatch,
+):
+    monkeypatch.setattr(maintenance.DrumCleanFeed, "async_run", AsyncMock())
+    entry = await base.start(hass, aioclient_mock, ws_factory, base.LAUNDRY, {C.CONF_DRUM_CLEAN_REMINDERS: True})
+    try:
+        block_status_read = asyncio.Event()
+
+        async def waiting_for_cloud(*_args):
+            await block_status_read.wait()
+
+        monkeypatch.setattr(HaierClient, "async_get_device_status", waiting_for_cloud)
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        washer = base.device_by_mac(entry, base.HW90["device_id"])
+        assert entry.runtime_data.from_cache and not washer.synced
+        entity_id = er.async_get(hass).async_get_entity_id("event", C.DOMAIN, washer.laundry_events.unique_id)
+        assert hass.states.get(entity_id).state == "unavailable"
+        changes = []
+
+        @callback
+        def capture(event):
+            state = event.data["new_state"]
+            if state is not None and "notification_id" in state.attributes:
+                changes.append((state.state, state.attributes["event_type"], state.attributes["notification_id"]))
+
+        unsub = async_track_state_change_event(hass, entity_id, capture)
+        try:
+            now = dt_util.utcnow()
+            enabled = now - timedelta(minutes=10)
+            aioclient_mock.get(feed_url(1), json=page(
+                notification("newer", now, washer.device_id),
+                notification("older", now - timedelta(minutes=1), washer.device_id),
+            ))
+            await maintenance.DrumCleanFeed(entry.runtime_data, entry).async_poll(enabled, enabled, {}, now)
+            await hass.async_block_till_done()
+            assert not washer.synced
+            assert [(event_type, identifier) for _, event_type, identifier in changes] == [
+                ("drum_clean_reminder", "older"), ("drum_clean_reminder", "newer"),
+            ]
+            first, second = (dt_util.parse_datetime(state) for state, _, _ in changes)
+            assert first < second
+            assert [event["notification_id"] for event in events] == ["older", "newer"]
+        finally:
+            unsub()
+    finally:
+        await base.stop(hass, entry)
+
+
+async def test_only_washers_advertise_drum_clean_reminders(hass, aioclient_mock, ws_factory):
+    entry = await base.start(hass, aioclient_mock, ws_factory, base.LAUNDRY)
+    try:
+        for model, supported in [(base.HW90, True), (base.HD80, False)]:
+            device = base.device_by_mac(entry, model["device_id"])
+            entity_id = er.async_get(hass).async_get_entity_id("event", C.DOMAIN, device.laundry_events.unique_id)
+            event_types = hass.states.get(entity_id).attributes["event_types"]
+            assert ("drum_clean_reminder" in event_types) is supported
+            assert "program_finished" in event_types and "error" in event_types
+    finally:
+        await base.stop(hass, entry)
+
+
+async def test_reminder_store_survives_reload_and_is_removed_with_entry(
+    hass, aioclient_mock, ws_factory, hass_storage, monkeypatch,
+):
+    monkeypatch.setattr(maintenance.DrumCleanFeed, "async_run", AsyncMock())
+    entry = await base.start(hass, aioclient_mock, ws_factory, base.LAUNDRY, {C.CONF_DRUM_CLEAN_REMINDERS: True})
+    try:
+        key = f"{C.DOMAIN}.{entry.entry_id}.drum_clean"
+        date = dt_util.utcnow().isoformat()
+        stored = {"enabled_at": date, "seen": {"reminder": date}}
+        await maintenance.DrumCleanFeed(entry.runtime_data, entry).store.async_save(stored)
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        assert hass_storage[key]["data"] == stored
+        await hass.config_entries.async_remove(entry.entry_id)
+        assert key not in hass_storage
+    finally:
+        if hass.config_entries.async_get_entry(entry.entry_id):
+            await base.stop(hass, entry)

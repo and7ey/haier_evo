@@ -5,25 +5,26 @@ from __future__ import annotations
 import asyncio
 import re
 from datetime import datetime, timedelta
+from itertools import count
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
 
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .client import HaierError, HaierRateLimitError
+from .client import HaierConnectionError, HaierError, HaierRateLimitError
 from .const import DOMAIN
 from .device_laundry import HaierLaundry
 from .logger import _LOGGER
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
+    from homeassistant.core import HomeAssistant
 
     from .api import Haier
 
 POLL_SECONDS = 300
 MAX_BACKOFF_SECONDS = 3600
-MAX_PAGES = 3
 MAX_AGE = timedelta(hours=24)
 OVERLAP = timedelta(minutes=2)
 _CLEAN_TITLE = {"напоминание об очистке", "напоминание об очистке барабана"}
@@ -32,8 +33,18 @@ _DEVICE_ID = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}", re.IGNORECASE)
 _NOTIFICATION_ID = re.compile(r"[a-zA-Z0-9_-]{1,128}")
 
 
+def drum_clean_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
+    """Keep the per-entry reminder checkpoint and deduplication history."""
+    return Store(hass, 1, f"{DOMAIN}.{entry_id}.drum_clean", private=True, atomic_writes=True)
+
+
 def _timestamp(value: Any) -> datetime | None:
-    return dt_util.parse_datetime(value, raise_on_error=False) if isinstance(value, str) else None
+    if isinstance(value, str):
+        try:
+            return dt_util.parse_datetime(value, raise_on_error=False)
+        except ValueError:
+            pass
+    return None
 
 
 def _reminder(item: dict) -> tuple[str, str, str, str] | None:
@@ -60,7 +71,7 @@ class DrumCleanFeed:
 
     def __init__(self, haier: Haier, entry: ConfigEntry) -> None:
         self.haier = haier
-        self.store: Store[dict[str, Any]] = Store(haier.hass, 1, f"{DOMAIN}.{entry.entry_id}.drum_clean", private=True, atomic_writes=True)
+        self.store = drum_clean_store(haier.hass, entry.entry_id)
 
     async def async_run(self) -> None:
         saved = await self.store.async_load()
@@ -96,7 +107,7 @@ class DrumCleanFeed:
     ) -> None:
         cutoff = max(enabled_at, previous_poll - OVERLAP, now - MAX_AGE)
         reminders: list[tuple[datetime, dict]] = []
-        for page in range(1, MAX_PAGES + 1):
+        for page in count(1):
             result = await self.haier.client.async_get_notifications(page)
             rows = result["notifications"]
             dates = []
@@ -107,7 +118,11 @@ class DrumCleanFeed:
                     if cutoff <= date <= now + OVERLAP:
                         reminders.append((date, item))
             last_page = result.get("lastPage")
-            if not rows or (dates and min(dates) < cutoff) or (isinstance(last_page, int) and page >= last_page):
+            if not rows or (dates and min(dates) < cutoff):
+                break
+            if type(last_page) is not int or last_page < 1:
+                raise HaierConnectionError("Notifications page has no valid page count")
+            if page >= last_page:
                 break
 
         previous = seen.copy()
