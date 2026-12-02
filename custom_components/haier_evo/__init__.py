@@ -35,6 +35,7 @@ from .const import (
 )
 from .device_laundry import HaierLaundry
 from .logger import _LOGGER, mask_macs
+from .maintenance import drum_clean_store
 
 PLATFORMS: list[Platform] = [
     Platform.EVENT,
@@ -386,6 +387,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: HaierConfigEntry) -> bo
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     await token_store(hass, entry.entry_id).async_remove()
     await devices_store(hass, entry.entry_id).async_remove()
+    await drum_clean_store(hass, entry.entry_id).async_remove()
     _INCOMPLETE_SETUPS.pop(entry.entry_id, None)
     _CLOUD_FALLBACKS.pop(entry.entry_id, None)
     api.RELOAD_FROM_CLOUD.discard(entry.entry_id)

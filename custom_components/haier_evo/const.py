@@ -6,6 +6,7 @@ CONF_REGION = "region"
 CONF_TOKENS = "tokens"
 # entry option: control of washers and dryers (beta, 1.7), off by default
 CONF_LAUNDRY_CONTROL = "laundry_control"
+CONF_DRUM_CLEAN_REMINDERS = "drum_clean_reminders"
 REGIONS = ["ru", "kz", "by"]
 
 # Login throttling: at most one login per LOGIN_LIMIT_PERIOD seconds,
@@ -31,6 +32,7 @@ API_CONNECT_RETRIES = 3
 API_READ_RETRIES = 2
 API_RETRY_BACKOFF = 0.5
 API_PATH = "https://evo.haieronline.ru"
+API_NOTIFICATIONS = "v2/{region}/notifications?page={page}"
 API_LOGIN = "v2/{region}/users/auth/sign-in"
 API_TOKEN_REFRESH = "v2/{region}/users/auth/refresh"
 API_DEVICES = "v2/{region}/pages/sduiRawPaginated/smartHome?part=1&partitionWeight=6"
