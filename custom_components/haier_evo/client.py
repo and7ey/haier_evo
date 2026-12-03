@@ -61,6 +61,10 @@ class HaierConnectionError(HaierError):
     """Network error, timeout or 5xx: retry later."""
 
 
+class HaierRequestNotSent(HaierConnectionError):
+    """The request could not be sent to the server."""
+
+
 class HaierRateLimitError(HaierError):
     """HTTP 429 or our own login throttling."""
 
@@ -292,7 +296,7 @@ class HaierClient:
                 return await request()
             except _CONNECT_ERRORS as err:
                 if connects >= C.API_CONNECT_RETRIES:
-                    raise HaierConnectionError(f"Request failed: {type(err).__name__}") from None
+                    raise HaierRequestNotSent(f"Request failed: {type(err).__name__}") from None
                 connects += 1
                 error: Exception = err
             except _READ_ERRORS as err:
@@ -487,14 +491,23 @@ class HaierClient:
 
         return await self._async_retrying(get, idempotent=True)
 
-    async def _async_post_washer_program(self, mac: str, suffix: str, payload: dict) -> Any:
-        token = await self.async_get_token()
+    async def _async_post_washer_program(
+        self, mac: str, suffix: str, payload: dict, *, check: Callable[[], None] | None = None,
+    ) -> Any:
+        try:
+            token = await self.async_get_token()
+        except HaierError as err:
+            raise HaierRequestNotSent(str(err)) from err
         url = C.API_WASHER_PROGRAM.format(mac=quote(mac, safe=":")) + suffix
 
         async def post() -> Any:
+            if check is not None:
+                check()
             async with self._session.post(
                 url, json=payload, headers=self._headers(token), timeout=_timeout(), allow_redirects=False,
             ) as response:
+                if response.status == 401:
+                    self.token_rejected(token)
                 if response.status == 429:
                     raise HaierRateLimitError(_retry_after(response, C.LOGIN_LIMIT_429))
                 if 400 <= response.status < 500 and response.status != 408:
@@ -525,8 +538,12 @@ class HaierClient:
             raise HaierConnectionError("Evo did not return a prepared program")
         return program_id
 
-    async def async_start_washer_program(self, mac: str, program_id: str, operation: dict) -> None:
-        await self._async_post_washer_program(mac, "/start", {"id": program_id, "groupCommandRequest": operation})
+    async def async_start_washer_program(
+        self, mac: str, program_id: str, operation: dict, *, check: Callable[[], None],
+    ) -> None:
+        await self._async_post_washer_program(
+            mac, "/start", {"id": program_id, "groupCommandRequest": operation}, check=check,
+        )
 
     async def async_get_devices_page(self) -> dict:
         data = await self.async_get(self._url(C.API_DEVICES))

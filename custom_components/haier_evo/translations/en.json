@@ -207,6 +207,9 @@
         "laundry_evo_start_rejected": {
             "message": "Evo rejected the start for {device}. {reason}"
         },
+        "laundry_evo_start_not_sent": {
+            "message": "The start command for {device} was not sent. {reason}"
+        },
         "laundry_evo_start_uncertain": {
             "message": "Evo did not confirm the start for {device}. Check the washer state before trying again."
         },
@@ -326,7 +329,7 @@
         "step": {
             "init": {
                 "title": "Haier Evo settings",
-                "description": "Control of washing machines and dryers is a beta: it has not been checked on a real machine yet. When it is on, every machine gets a program to start and the buttons Start, Pause, Resume and Cancel program. A command goes out only while remote control is on at the machine.",
+                "description": "Control of washing machines and dryers is in beta. The Evo API start for Dark clothes was verified on the HW90-B14367U1. When it is on, every machine gets a program to start and the buttons Start, Pause, Resume and Cancel program. A command goes out only while remote control is on at the machine.",
                 "data": {
                     "laundry_control": "Control of washing machines and dryers (beta)"
                 },
