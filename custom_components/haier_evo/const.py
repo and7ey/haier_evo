@@ -34,6 +34,7 @@ API_PATH = "https://evo.haieronline.ru"
 API_LOGIN = "v2/{region}/users/auth/sign-in"
 API_TOKEN_REFRESH = "v2/{region}/users/auth/refresh"
 API_DEVICES = "v2/{region}/pages/sduiRawPaginated/smartHome?part=1&partitionWeight=6"
+API_WASHER_PROGRAM = "https://iot-platform.evo.haieronline.ru/mobile-data-service/api/v1/washer/{mac}/program"
 API_STATUS = "https://iot-platform.evo.haieronline.ru/mobile-backend-service/api/v1/config/{mac}?type=DETAILED"
 API_WS_PATH = "wss://iot-platform.evo.haieronline.ru/gateway-ws-service/ws/"
 

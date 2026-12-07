@@ -14,12 +14,14 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.event import async_call_later
 
 from . import config as CFG  # noqa: N812
 from . import const as C  # noqa: N812
+from .client import HaierApiError, HaierError, HaierRateLimitError, HaierRequestNotSent
 from .device import (
     HaierCommandLocked,
     HaierCommandNotSent,
@@ -56,6 +58,7 @@ LAUNDRY_ACTION_STATES = {
 }
 LAUNDRY_ACTIONS = ("start", "pause", "resume", "cancel")
 START_PENDING_TIMEOUT = 120
+EVO_START_READBACK_DELAY = 10
 _MEANING = re.compile(r"[A-Za-z][A-Za-z0-9]{2,40}")
 
 
@@ -234,13 +237,16 @@ def laundry_programs(data: Any) -> list[dict]:
     catalogue = []
     for block in _d(data.get("allProgram")).get("blocks") or []:
         for program in _d(block).get("programs") or []:
-            catalogue.append((_d(_d(program).get("preview")).get("name"), _d(program).get("programConfig")))
+            item = _d(program)
+            preview = _d(item.get("preview"))
+            template = item.get("templateId") if preview.get("evoProgram") is True else None
+            catalogue.append((preview.get("name"), _d(item.get("programConfig")), template))
     details = _d(_d(data.get("device")).get("programDetails")).get("details")
     for program in details if isinstance(details, list) else []:
-        catalogue.append((_d(_d(program).get("detail")).get("name"), _d(program).get("programConfig")))
+        catalogue.append((_d(_d(program).get("detail")).get("name"), _d(_d(program).get("programConfig")), None))
     out: list[dict] = []
     titles: set[str] = set()
-    for title, config in catalogue:
+    for title, config, template in catalogue:
         link = _d(_d(config).get("link")).get("name")
         definition = definitions.get(link) if isinstance(link, str) else None
         if definition is None or not isinstance(title, str) or not title.strip() or title.strip() in titles:
@@ -262,7 +268,14 @@ def laundry_programs(data: Any) -> list[dict]:
             commands.append({"commandName": str(field["name"]), "value": text})
         if commands:
             titles.add(title.strip())
-            out.append({"title": title.strip(), "link": link, "group": str(definition["name"]), "commands": commands})
+            entry = {"title": title.strip(), "link": link, "group": str(definition["name"]), "commands": commands}
+            if isinstance(template, str) and template.strip():
+                entry["evo_template_id"] = template
+                entry["evo_write_fields"] = [
+                    str(field["name"]) for field in definition["attrNameList"]
+                    if isinstance(field, dict) and field.get("name") is not None and str(field.get("valueType")) == "3"
+                ]
+            out.append(entry)
     return out
 
 
@@ -305,7 +318,7 @@ class HaierLaundry(HaierDevice):
     program is chosen (nothing is sent) and started, paused, resumed or
     cancelled with the commands the cloud's description gives, and only when
     the machine allows remote control and is in a state the app offers the
-    action in. It has not been checked on a real machine.
+    action in.
     """
 
     # A newer action supersedes an older one; start is never replayed automatically.
@@ -326,6 +339,7 @@ class HaierLaundry(HaierDevice):
         self.selected_program: str | None = None  # what the start button runs
         self._control_lock = asyncio.Lock()  # one command at a time
         self._start_pending = False
+        self._active_program_reports = 0
         self._start_sent_at: float | None = None
         self._cancel_start_pending: Callable[[], None] | None = None
         self._program_parameters: dict = {}
@@ -394,6 +408,8 @@ class HaierLaundry(HaierDevice):
                 if isinstance(value, dict) and value.get("attrName") is not None and value.get("attrValue") is not None
             }
 
+        if LAUNDRY_PROGRAM_STATES.get(self.program_status or "") in ("running", "paused"):
+            self._active_program_reports += 1
         if self.program_status in LAUNDRY_PROGRAM_STATES:
             self.laundry_updated_at = self._haier._now()
 
@@ -411,14 +427,27 @@ class HaierLaundry(HaierDevice):
         if isinstance(data, dict):
             self._apply_program(self._program_block(data))
         super().update_from_backend(data)
-        self._observe_laundry_properties({
+        properties = {
             str(attr.get("name")): attr.get("currentValue")
             for attr in device_part(data).get("attributes") or [] if isinstance(attr, dict)
-        })
-        if (self.state in ("running", "paused") or (
-                requested_at is not None and self._start_sent_at is not None
-                and requested_at >= self._start_sent_at and self.state in LAUNDRY_ACTION_STATES["start"]
-        )):
+        }
+        self._observe_laundry_properties(properties)
+        if not self._start_pending:
+            return
+        state = self.state
+        reported_program = LAUNDRY_PROGRAM_STATES.get(self.program_status or "")
+        power = _norm(properties.get(self.codes.get("onOffStatus", "")))
+        phase = _norm(properties.get(self.codes.get("cyclePhase", "")))
+        if state in ("running", "paused") and (
+            reported_program in ("running", "paused") or (power == "1" and phase.isdecimal() and phase != "0")
+        ):
+            self.clear_start_pending()
+        elif (
+            requested_at is not None and self._start_sent_at is not None
+            and requested_at >= self._start_sent_at and self.connected and state in LAUNDRY_ACTION_STATES["start"]
+            and (reported_program in ("finished", "cancelled")
+                 or (reported_program is None and (power == "0" or (power == "1" and phase == "0"))))
+        ):
             self.clear_start_pending()
 
     def _handle_status_update(self, received_message: dict) -> None:
@@ -569,6 +598,8 @@ class HaierLaundry(HaierDevice):
                 self._apply_program(data["program"])
             elif data.get("status") in ("PROGRAM_STARTED", "PROGRAM_FINISHED"):
                 self.program_status = str(data["status"]).removeprefix("PROGRAM_").replace("STARTED", "IN_PROGRESS")
+                if self.program_status == "IN_PROGRESS":
+                    self._active_program_reports += 1
                 self.laundry_updated_at = self._haier._now()
             self.changed_at = time.monotonic()
             if data.get("status") == "PROGRAM_STARTED":
@@ -655,8 +686,6 @@ class HaierLaundry(HaierDevice):
 
     def _check_control(self, action: str, translation_key: str) -> None:
         """translation_key: the error when the state does not allow the action."""
-        if action == "start" and self._start_pending:
-            raise self._control_error("laundry_start_pending")
         if not self.control_enabled:
             raise self._control_error("laundry_control_off")
         if self.remote_control is not True:
@@ -672,27 +701,102 @@ class HaierLaundry(HaierDevice):
             await self._send_message({**message, "trace": str(uuid.uuid4())})
 
     async def start(self) -> None:
-        """Start the chosen program with its values: one group command, as the app sends it."""
-        self._check_control("start", "laundry_cannot_start")
-        program = next((p for p in self.programs if p["title"] == self.selected_program), None)
-        if program is None:
-            raise self._control_error("laundry_no_program")
-        commands = self._start_commands(program)
-        self._start_pending = True
-        self._start_sent_at = None
-        self._cancel_start_pending = async_call_later(self.hass, START_PENDING_TIMEOUT, self.clear_start_pending)
-        try:
-            await self._send_control({
+        """Start the selected program using the same transport as the app."""
+        if self._start_pending:
+            raise self._control_error("laundry_start_pending")
+        if self._control_lock.locked():
+            raise self._control_error("laundry_busy")
+        async with self._control_lock:
+            self._check_control("start", "laundry_cannot_start")
+            program = next((p for p in self.programs if p["title"] == self.selected_program), None)
+            if program is None:
+                raise self._control_error("laundry_no_program")
+            operation = {
                 "action": "operation",
                 "macAddress": self.device_id,
                 "commandName": program["group"],
-                "commands": commands,
-            })
-        except (HaierCommandRejected, HaierCommandNotSent):
+                "commands": self._start_commands(program),
+                "trace": str(uuid.uuid4()),
+            }
+            if "evo_template_id" in program:
+                await self._start_evo_program(program, operation)
+                return
+            self._mark_start_pending()
+            try:
+                await self._send_message(operation)
+            except (HaierCommandRejected, HaierCommandNotSent):
+                self.clear_start_pending()
+                raise
+            if self._start_pending:
+                self._start_sent_at = self._haier._now()
+
+    def _mark_start_pending(self) -> None:
+        self._start_pending = True
+        self._start_sent_at = None
+        self._cancel_start_pending = async_call_later(self.hass, START_PENDING_TIMEOUT, self.clear_start_pending)
+
+    async def _start_evo_program(self, program: dict, operation: dict) -> None:
+        activity = self._active_program_reports
+
+        def check() -> None:
+            entry = self._haier._entry
+            if (
+                self._haier._stopping or entry is None
+                or entry.state is not ConfigEntryState.LOADED
+                or entry.runtime_data is not self._haier
+                or not entry.options.get(C.CONF_LAUNDRY_CONTROL)
+            ):
+                raise self._control_error("laundry_control_off")
+            self._check_control("start", "laundry_cannot_start")
+            # Program events can arrive before the machine's power status.
+            if activity != self._active_program_reports:
+                raise self._control_error("laundry_cannot_start", state="running")
+            if self.selected_program != program["title"]:
+                raise self._parameter_error("laundry_parameters_program_changed")
+
+        def before_post() -> None:
+            check()
+            self._start_pending = True
+
+        values = {command["commandName"]: command["value"] for command in operation["commands"]}
+        config = {
+            "link": {"name": program["link"]},
+            "selectedValues": [
+                {"attrName": name, "attrValue": values[name]}
+                for name in program["evo_write_fields"] if name in values
+            ],
+        }
+        try:
+            program_id = await self._haier.client.async_prepare_washer_program(
+                self.device_id, program["evo_template_id"], config,
+            )
+        except HaierError as err:
+            raise self._control_error("laundry_evo_prepare_failed", reason=str(err)) from err
+        check()
+        try:
+            await self._haier.client.async_start_washer_program(self.device_id, program_id, operation, check=before_post)
+        except (HaierCommandLocked, ServiceValidationError):
             self.clear_start_pending()
             raise
-        if self._start_pending:
-            self._start_sent_at = time.monotonic()
+        except HaierRequestNotSent as err:
+            self.clear_start_pending()
+            raise self._control_error("laundry_evo_start_not_sent", reason=str(err)) from err
+        except (HaierApiError, HaierRateLimitError) as err:
+            self.clear_start_pending()
+            raise self._control_error("laundry_evo_start_rejected", reason=str(err)) from err
+        except HaierError as err:
+            raise self._control_error("laundry_evo_start_uncertain") from err
+        finally:
+            if self._start_pending:
+                # The control lock covers delivery. Start the timeout after the HTTP outcome.
+                self._mark_start_pending()
+                started = self._start_sent_at = self._haier._now()
+                self._haier._create_task(self._async_check_evo_start(started), "washer start readback")
+
+    async def _async_check_evo_start(self, started: float) -> None:
+        await asyncio.sleep(EVO_START_READBACK_DELAY)
+        if self._start_sent_at == started:
+            await self._haier._async_resync([self])
 
     @callback
     def clear_start_pending(self, _now: Any = None) -> None:
