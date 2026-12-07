@@ -120,7 +120,21 @@
                 }
             }
         },
+        "number": {
+            "boiler_ch_setpoint": {
+                "name": "Заданная температура воды в контуре отопления"
+            },
+            "boiler_dhw_setpoint": {
+                "name": "Заданная температура воды в баке ГВС"
+            }
+        },
         "sensor": {
+            "boiler_ch_temperature": {
+                "name": "Температура воды в контуре отопления"
+            },
+            "boiler_dhw_temperature": {
+                "name": "Температура воды в баке ГВС"
+            },
             "laundry_state": {
                 "state": {
                     "off": "Выключена",
@@ -153,6 +167,9 @@
         }
     },
     "exceptions": {
+        "boiler_setpoint_unavailable": {
+            "message": "Сейчас нельзя изменить заданную температуру этого контура"
+        },
         "command_rejected": {
             "message": "{device}: облако Haier Evo отклонило команду (код {code})"
         },
