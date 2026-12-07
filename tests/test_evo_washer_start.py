@@ -12,6 +12,7 @@ from aiohttp.client_reqrep import ConnectionKey
 from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.haier_evo import const as C  # noqa: N812
+from custom_components.haier_evo import device_laundry
 from custom_components.haier_evo.device import device_part
 
 from . import test_devices as base
@@ -254,6 +255,75 @@ async def test_control_is_rechecked_after_token_wait(hass, aioclient_mock, ws_fa
         assert error.value.translation_key == "laundry_remote_off"
         assert not washer._start_pending
         assert outbound(aioclient_mock) == []
+    finally:
+        finish.set()
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        await base.stop(hass, entry)
+
+
+@pytest.mark.parametrize("data", [
+    {"status": "PROGRAM_STARTED"},
+    {"program": {"title": "Mixed", "status": "IN_PROGRESS"}},
+])
+async def test_active_program_report_during_prepare_prevents_post(hass, aioclient_mock, ws_factory, monkeypatch, data):
+    entry, washer, url = await washer_ready(hass, aioclient_mock, ws_factory)
+    washer._apply_value(washer.codes["onOffStatus"], "0")
+    assert washer.state == "off"
+
+    async def prepare(*_args):
+        washer.on_message({"event": "ProgramWasherBaseEvent", "data": data})
+        assert washer.state == "off"
+        assert washer.program_status == "IN_PROGRESS"
+        return "prepared-wash"
+
+    monkeypatch.setattr(entry.runtime_data.client, "async_prepare_washer_program", prepare)
+    aioclient_mock.post(url + "/start", status=204)
+    try:
+        with pytest.raises(HomeAssistantError) as error:
+            await washer.start()
+        assert error.value.translation_key == "laundry_cannot_start"
+        assert outbound(aioclient_mock) == []
+        assert not washer._start_pending
+    finally:
+        await base.stop(hass, entry)
+
+
+async def test_token_wait_does_not_spend_uncertain_start_protection(hass, aioclient_mock, ws_factory, monkeypatch):
+    entry, washer, url = await washer_ready(hass, aioclient_mock, ws_factory)
+    client = entry.runtime_data.client
+    entered, finish = asyncio.Event(), asyncio.Event()
+    real_get_token = client.async_get_token
+
+    async def get_token():
+        entered.set()
+        await finish.wait()
+        return await real_get_token()
+
+    readback = AsyncMock()
+    monkeypatch.setattr(device_laundry, "START_PENDING_TIMEOUT", 1)
+    monkeypatch.setattr(device_laundry, "EVO_START_READBACK_DELAY", 0)
+    monkeypatch.setattr(entry.runtime_data, "_async_resync", readback)
+    monkeypatch.setattr(client, "async_prepare_washer_program", AsyncMock(return_value="prepared-wash"))
+    monkeypatch.setattr(client, "async_get_token", get_token)
+    aioclient_mock.post(url + "/start", exc=SocketTimeoutError("read timed out"))
+    task = asyncio.create_task(washer.start())
+    try:
+        async with asyncio.timeout(3):
+            await entered.wait()
+        await asyncio.sleep(1.05)
+        assert outbound(aioclient_mock) == []
+        finish.set()
+        with pytest.raises(HomeAssistantError) as error:
+            await task
+        assert error.value.translation_key == "laundry_evo_start_uncertain"
+        with pytest.raises(HomeAssistantError) as retry:
+            await washer.start()
+        assert retry.value.translation_key == "laundry_start_pending"
+        assert len(outbound(aioclient_mock)) == 1
+        await hass.async_block_till_done()
+        readback.assert_awaited_once_with([washer])
     finally:
         finish.set()
         if not task.done():
