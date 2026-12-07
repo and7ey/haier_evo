@@ -215,7 +215,7 @@ def test_flows_are_translated():
     assert sorted(fields(flow) - labelled) == []
     options = EN["options"]["step"]
     option_fields = fields(options_flow)
-    assert option_fields == {"laundry_control"}
+    assert option_fields == {"laundry_control", "drum_clean_reminders"}
     assert sorted(set(re.findall(r"""step_id=["'](\w+)["']""", options_flow)) - set(options)) == []
     assert sorted(option_fields - {f for s in options.values() for f in s.get("data", {})}) == []
     assert sorted(option_fields - {f for s in options.values() for f in s.get("data_description", {})}) == []
