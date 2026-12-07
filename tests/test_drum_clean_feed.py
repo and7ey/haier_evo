@@ -8,9 +8,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from homeassistant.components.event.trigger import EventReceivedTrigger
 from homeassistant.core import callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.trigger import TriggerConfig
 from homeassistant.util import dt as dt_util
 
 from custom_components.haier_evo import const as C
@@ -182,7 +184,7 @@ async def test_invalid_calendar_date_does_not_stop_following_polls(hass, aioclie
         await base.stop(hass, entry)
 
 
-async def test_cached_washer_records_each_reminder_in_the_event_entity(
+async def test_cached_washer_delivers_each_reminder_to_event_received(
     hass, aioclient_mock, ws_factory, events, monkeypatch,
 ):
     monkeypatch.setattr(maintenance.DrumCleanFeed, "async_run", AsyncMock())
@@ -198,8 +200,24 @@ async def test_cached_washer_records_each_reminder_in_the_event_entity(
         washer = base.device_by_mac(entry, base.HW90["device_id"])
         assert entry.runtime_data.from_cache and not washer.synced
         entity_id = er.async_get(hass).async_get_entity_id("event", C.DOMAIN, washer.laundry_events.unique_id)
-        assert hass.states.get(entity_id).state == "unavailable"
+        initial_state = hass.states.get(entity_id).state
+        dryer = base.device_by_mac(entry, base.HD80["device_id"])
+        dryer_event = er.async_get(hass).async_get_entity_id("event", C.DOMAIN, dryer.laundry_events.unique_id)
+        assert hass.states.get(dryer_event).state == "unavailable"
         changes = []
+        calls = []
+
+        @callback
+        def run_action(payload, _description, _context):
+            calls.append(payload["to_state"].attributes["notification_id"])
+            return hass.async_create_task(asyncio.sleep(0))
+
+        trigger = EventReceivedTrigger(hass, TriggerConfig(
+            key="event.received",
+            target={"entity_id": [entity_id]},
+            options={"event_type": ["drum_clean_reminder"]},
+        ))
+        remove_trigger = await trigger.async_attach_runner(run_action)
 
         @callback
         def capture(event):
@@ -224,7 +242,10 @@ async def test_cached_washer_records_each_reminder_in_the_event_entity(
             first, second = (dt_util.parse_datetime(state) for state, _, _ in changes)
             assert first < second
             assert [event["notification_id"] for event in events] == ["older", "newer"]
+            assert calls == ["older", "newer"]
+            assert initial_state == "unknown"
         finally:
+            remove_trigger()
             unsub()
     finally:
         await base.stop(hass, entry)
