@@ -1,4 +1,4 @@
-"""TechLine S 1.24TW temperatures and setpoint services through Home Assistant."""
+"""TechLine and GreenLine temperatures and setpoint services through Home Assistant."""
 from __future__ import annotations
 
 import asyncio
@@ -8,6 +8,7 @@ from unittest.mock import patch
 import pytest
 from homeassistant.const import STATE_UNAVAILABLE, UnitOfTemperature
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 
 from custom_components.haier_evo import const as C  # noqa: N812
 
@@ -17,28 +18,66 @@ from .test_devices import eid, start, stop
 DUMP = load_fixture("gb_dump.json")
 MAC = DUMP["devices"][0]["device_id"]
 PREFIX = f"{MAC}_TechLine S 1.24TW"
+GREENLINE = load_fixture("gb_greenline_dump.json")
+GREENLINE_MAC = GREENLINE["devices"][0]["device_id"]
+GREENLINE_PREFIX = f"{GREENLINE_MAC}_GreenLine 1.30 TiW"
 
 
-async def test_boiler_circuits_use_separate_measurements_and_setpoints(hass, aioclient_mock, ws_factory):
-    entry = await start(hass, aioclient_mock, ws_factory, DUMP)
+@pytest.mark.parametrize(("dump", "prefix", "circuits"), [
+    (DUMP, PREFIX, [
+        ("ch", 59, 49, (35, 75), "7", 50),
+        ("dhw", 53.5, 50, (35, 60), "16", 52),
+    ]),
+    (GREENLINE, GREENLINE_PREFIX, [
+        ("ch", 60, 60, (35, 75), "3", 61),
+        ("dhw", 59.5, 55, (35, 70), "5", 65),
+    ]),
+])
+async def test_boiler_circuits_use_separate_measurements_and_setpoints(
+    hass, aioclient_mock, ws_factory, dump, prefix, circuits,
+):
+    entry = await start(hass, aioclient_mock, ws_factory, dump)
     try:
         ws = ws_factory.current
-        for circuit, measured, target, limits, code, new in (
-            ("ch", 59, 49, (35, 75), "7", 50),
-            ("dhw", 53.5, 50, (35, 60), "16", 52),
-        ):
-            sensor = hass.states.get(eid(hass, "sensor", f"{PREFIX}_{circuit}_temperature"))
+        mac = dump["devices"][0]["device_id"]
+        (device,) = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+        assert (C.DOMAIN, mac) in device.identifiers
+        assert device.model == dump["devices"][0]["backend_data"]["smartDeviceControl"]["info"]["model"]
+        for circuit, measured, target, limits, code, new in circuits:
+            sensor = hass.states.get(eid(hass, "sensor", f"{prefix}_{circuit}_temperature"))
             assert float(sensor.state) == measured
             assert sensor.attributes["state_class"] == "measurement"
             assert sensor.attributes["unit_of_measurement"] == UnitOfTemperature.CELSIUS
 
-            entity_id = eid(hass, "number", f"{PREFIX}_{circuit}_setpoint")
+            entity_id = eid(hass, "number", f"{prefix}_{circuit}_setpoint")
             number = hass.states.get(entity_id)
             assert float(number.state) == target
             assert (number.attributes["min"], number.attributes["max"]) == limits
             assert number.attributes["step"] == 1
             await hass.services.async_call("number", "set_value", {"entity_id": entity_id, "value": new}, blocking=True)
+            assert ws.sent[-1]["macAddress"] == mac
             assert ws.sent[-1]["command"] == {"commandName": code, "value": str(new)}
+    finally:
+        await stop(hass, entry)
+
+
+async def test_boilers_in_one_account_keep_their_own_attribute_codes(hass, aioclient_mock, ws_factory):
+    account = deepcopy(DUMP)
+    account["devices"].extend(GREENLINE["devices"])
+    account["backend_data"]["presentation"]["layout"]["scrollContainer"].extend(
+        GREENLINE["backend_data"]["presentation"]["layout"]["scrollContainer"]
+    )
+    entry = await start(hass, aioclient_mock, ws_factory, account)
+    try:
+        ws = ws_factory.current
+        # Code 5 measures heating water on TechLine but sets the tank target on GreenLine.
+        ws.feed({"event": "status", "macAddress": GREENLINE_MAC, "payload": {"statuses": [
+            {"properties": {"0": "61.5", "5": "57"}},
+        ]}})
+        await hass.async_block_till_done()
+        assert float(hass.states.get(eid(hass, "sensor", f"{GREENLINE_PREFIX}_ch_temperature")).state) == 61.5
+        assert float(hass.states.get(eid(hass, "number", f"{GREENLINE_PREFIX}_dhw_setpoint")).state) == 57
+        assert float(hass.states.get(eid(hass, "sensor", f"{PREFIX}_ch_temperature")).state) == 59
 
         # A later snapshot in #133 has 55 on the heating setpoint and 50 on the tank thermometer.
         ws.feed({"event": "status", "macAddress": MAC, "payload": {"statuses": [
@@ -50,6 +89,7 @@ async def test_boiler_circuits_use_separate_measurements_and_setpoints(hass, aio
             ("number", "ch_setpoint", 55), ("number", "dhw_setpoint", 50),
         ):
             assert float(hass.states.get(eid(hass, platform, f"{PREFIX}_{suffix}")).state) == expected
+        assert float(hass.states.get(eid(hass, "number", f"{GREENLINE_PREFIX}_dhw_setpoint")).state) == 57
     finally:
         await stop(hass, entry)
 

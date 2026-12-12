@@ -1,4 +1,4 @@
-"""Heating and hot-water tank circuits on the TechLine S 1.24TW gas boiler."""
+"""Heating and hot-water tank circuits on supported Haier gas boilers."""
 from __future__ import annotations
 
 from math import isclose, isfinite
@@ -8,7 +8,7 @@ from . import config as CFG  # noqa: N812
 from . import const as C  # noqa: N812
 from .device import HaierCommandLocked, HaierDevice, _norm, device_part, format_number
 
-MODEL = "TechLine S 1.24TW"
+SUPPORTED_MODELS = ("TechLine S 1.24TW", "GreenLine 1.30 TiW")
 CIRCUITS = ("ch", "dhw")
 TEMPERATURE_ROLES = {
     "currentTemperature": "Temperature",
@@ -34,10 +34,15 @@ def _number(value: Any) -> float | None:
     return number if isfinite(number) else None
 
 
+def _model(data: Any) -> str:
+    model = _field(device_part(data), "info", "model")
+    return model if isinstance(model, str) else ""
+
+
 def _temperature_codes(data: Any) -> dict[tuple[str, str], str]:
     """Only numeric fields named by the app for this model and this circuit."""
     codes: dict[tuple[str, str], str] = {}
-    if _field(device_part(data), "info", "model") != MODEL:
+    if _model(data) not in SUPPORTED_MODELS:
         return codes
     for circuit in CIRCUITS:
         control = _field(data, "device", circuit + "Control", "control")
@@ -65,7 +70,7 @@ class HaierGB(HaierDevice):
 
     @staticmethod
     def describes(data: Any) -> bool:
-        return _field(device_part(data), "info", "model") == MODEL
+        return _model(data) in SUPPORTED_MODELS
 
     @staticmethod
     def description_signature(data: Any) -> tuple:
@@ -83,8 +88,8 @@ class HaierGB(HaierDevice):
         return self._boiler_config
 
     def _load_config_from_attributes(self, data: dict) -> None:
-        # This model has no legacy entity identifiers or YAML codes.
-        self.device_model = MODEL
+        # These models have no legacy entity identifiers or YAML codes.
+        self.device_model = _model(data)
         self._boiler_config = CFG.HaierDeviceConfig("GB")
         self._codes = _temperature_codes(data)
         for attr in device_part(data).get("attributes") or []:
@@ -95,7 +100,9 @@ class HaierGB(HaierDevice):
         if not isinstance(data, dict) or (requested_at is not None and self.changed_at > requested_at):
             return
         self._raw.clear()
-        self._codes = _temperature_codes(data)
+        # A model change schedules a rebuild. The old entities must never
+        # address the new model: code 5 is a thermometer on one and a setpoint on the other.
+        self._codes = _temperature_codes(data) if _model(data) == self.device_model else {}
         super().update_from_backend(data, requested_at=requested_at)
 
     def _handle_status_update(self, received_message: dict) -> None:
@@ -199,7 +206,7 @@ class HaierGB(HaierDevice):
                 translation_placeholders={"device": str(self.device_name), "attribute": circuit.upper(),
                                           "value": str(value), "allowed": f"{low:g}…{high:g} °C ({step:g} °C)"},
             )
-        # Both setpoints use operationType I. Group 11 is for tank disinfection.
+        # Both setpoints use individual commands (operationType I).
         await self._send_single_command({
             "commandName": str(self._writable_target(circuit)["name"]), "value": format_number(on_grid),
         })

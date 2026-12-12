@@ -8,17 +8,17 @@
 
 [![Открыть Haier Evo в HACS вашего Home Assistant](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=and7ey&repository=haier_evo&category=integration)
 
-> **English.** Unofficial Home Assistant integration for the Haier Evo cloud (Russia, Kazakhstan, Belarus): air conditioners, refrigerators, F7 water heaters (tested on ES80V-F7 and ES100V-F7), the TechLine S 1.24TW gas boiler (cloud diagnostics), washing machines and dryers (their state and program parameters, and on HW70-BP12337U1 and HW90-B14367U1 energy, water, wash counters and the door, tested on a HW70-BP12337U1; starting, pausing and cancelling programs is a beta, off by default and not yet checked on a real machine). It is in the default HACS catalogue: find **Haier Evo** in HACS (in Home Assistant 2026.11, in *Settings → Marketplace*) or open it with the button above, download it, restart Home Assistant, then add **Haier Evo** in *Settings → Devices & services* and sign in with your Evo account. The rest of this page is in Russian.
+> **English.** Unofficial Home Assistant integration for the Haier Evo cloud (Russia, Kazakhstan, Belarus): air conditioners, refrigerators, F7 water heaters (tested on ES80V-F7 and ES100V-F7), TechLine S 1.24TW and GreenLine 1.30 TiW gas boilers, washing machines and dryers (their state and program parameters, and on HW70-BP12337U1 and HW90-B14367U1 energy, water, wash counters and the door, tested on a HW70-BP12337U1; starting, pausing and cancelling programs is a beta, off by default and not yet checked on a real machine). It is in the default HACS catalogue: find **Haier Evo** in HACS (in Home Assistant 2026.11, in *Settings → Marketplace*) or open it with the button above, download it, restart Home Assistant, then add **Haier Evo** in *Settings → Devices & services* and sign in with your Evo account. The rest of this page is in Russian.
 
 ## Поддерживаемые устройства
-Интеграция работает с устройствами, которые видит приложение Evo: кондиционерами, холодильниками, водонагревателями (бойлерами), газовым котлом TechLine S 1.24TW, стиральными и сушильными машинами. Насколько проверена конкретная модель — в таблице.
+Интеграция работает с устройствами, которые видит приложение Evo: кондиционерами, холодильниками, водонагревателями (бойлерами), газовыми котлами, стиральными и сушильными машинами. Насколько проверена конкретная модель — в таблице.
 
 - 🟢 **устройство** — работает на живом устройстве: у автора интеграции или у пользователя, который запускал сборку и прислал диагностику (ссылка на issue или PR — в строке модели); описание модели из облака тоже лежит в `tests/fixtures`;
 - 🟢 **данные облака** — проверено тестами на настоящем описании модели из облака (`tests/fixtures`);
 - 🟡 **профиль** — для модели есть профиль с кодами (`custom_components/haier_evo/devices`), его прислали пользователи или он взят из других форков; здесь не проверялся;
 - ⚪ **сообщение** — модель упоминали пользователи в issue; проверки нет.
 
-Для газовых котлов поддержка пока ограничена TechLine S 1.24TW. У других перечисленных типов устройств интеграция может распознать модель по описанию из облака, даже если её нет в таблице. Копировать для такой модели чужой профиль не нужно: это требовалось до 0.3.7, когда в `default.yaml` были жёсткие коды другой серии. Профиль с неверными кодами только мешает, так как перекрывает коды из облака. Таблицу сверяет с профилями и тестовыми данными проверка в CI (`tests/test_readme.py`).
+Из газовых котлов поддерживаются TechLine S 1.24TW и GreenLine 1.30 TiW. У других перечисленных типов устройств интеграция может распознать модель по описанию из облака, даже если её нет в таблице. Копировать для такой модели чужой профиль не нужно: это требовалось до 0.3.7, когда в `default.yaml` были жёсткие коды другой серии. Профиль с неверными кодами только мешает, так как перекрывает коды из облака. Таблицу сверяет с профилями и тестовыми данными проверка в CI (`tests/test_readme.py`).
 
 <!-- devices:start -->
 | Тип | Модель | Проверка | Что работает, оговорки |
@@ -50,7 +50,8 @@
 | Холодильник | C2F620* | ⚪ сообщение | в upstream-issue #79 температура камер показывалась как −38 °C |
 | Холодильник | A4F637CCMVU1 | ⚪ сообщение | upstream-issue #97 |
 | Холодильник | A4F742CGGU1 | ⚪ сообщение | upstream-issue #99 |
-| Газовый котёл | TechLine S 1.24TW | 🟢 данные облака | текущая и заданная температуры отопления и бака ГВС по [двум диагностикам и экранам Evo из #133](https://github.com/and7ey/haier_evo/issues/133#issuecomment-7361080789) |
+| Газовый котёл | TechLine S 1.24TW | 🟢 устройство | [владелец проверил управление на котле](https://github.com/and7ey/haier_evo/pull/135#issuecomment-7507300009) с прошивкой 1.5.8 |
+| Газовый котёл | GreenLine 1.30 TiW | 🟢 данные облака | датчики и команды отопления и бака ГВС проверены по [диагностике из #137](https://github.com/and7ey/haier_evo/issues/137) |
 | Водонагреватель | ES80V-F7 | 🟢 устройство | всё, что описано ниже: режимы Eco/Max, дезинфекция, датчики, блокировки |
 | Водонагреватель | ES50V-F7 | 🟡 профиль | коды те же, что у ES80V-F7 |
 | Водонагреватель | ES100V-F7 | 🟢 устройство | коды те же, что у ES80V-F7; температура, Eco/Max, вкл/выкл, дезинфекция и блокировки проверены на прошивке 1.6.0 ([#101](https://github.com/and7ey/haier_evo/pull/101)) |
@@ -98,9 +99,16 @@
 
 Набор зависит от модели. Если облако не описывает экраны жалюзи для модели, остаются прежние значения `position_N`.
 
-### Газовый котёл TechLine S 1.24TW
+### Газовые котлы TechLine и GreenLine
 
-Для отопления и бака ГВС доступны отдельные датчики текущей температуры и регуляторы заданной температуры в °C. Регуляторами можно пользоваться в автоматизациях через действие `number.set_value`. Допустимые значения берутся из описания котла в Evo. У модели из #133 отопление настраивается от 35 до 75 °C, бак — от 35 до 60 °C, с шагом 1 °C. Интеграция учитывает блокировки управления из Evo. Отправка команд из Home Assistant пока ожидает проверки владельцем.
+Для отопления и бака ГВС доступны отдельные датчики текущей температуры и регуляторы заданной температуры в °C. Регуляторами можно пользоваться в автоматизациях через действие `number.set_value`. Допустимые значения берутся из описания котла в Evo. В полученных диагностиках шаг регулировки для обоих контуров составляет 1 °C.
+
+| Модель | Отопление | Бак ГВС |
+|---|---|---|
+| TechLine S 1.24TW | 35–75 °C | 35–60 °C |
+| GreenLine 1.30 TiW | 35–75 °C | 35–70 °C |
+
+Если Evo блокирует изменение температуры, соответствующий регулятор в Home Assistant становится недоступен. Например, в режиме Eco блокируется регулировка отопления.
 
 ### Водонагреватели
 Для бойлера создаются:

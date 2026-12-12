@@ -1,4 +1,4 @@
-"""Gas boiler command boundaries from the TechLine S 1.24TW diagnostics in #133."""
+"""Gas boiler command boundaries from the TechLine (#133) and GreenLine (#137) diagnostics."""
 from __future__ import annotations
 
 from copy import deepcopy
@@ -20,6 +20,11 @@ def snapshot():
 
 
 @pytest.fixture
+def greenline():
+    return load_fixture("gb_greenline_dump.json")["devices"][0]["backend_data"]
+
+
+@pytest.fixture
 def discover(hass):
     hub = SimpleNamespace(hass=hass, connected=True, cloud_available=True, async_send=AsyncMock())
 
@@ -33,11 +38,54 @@ def push(boiler, properties, **extra):
     boiler.on_message({"event": "status", "payload": {"statuses": [{"properties": properties, **extra}]}})
 
 
-def test_other_gas_boiler_models_remain_unmapped(discover, snapshot):
-    snapshot["smartDeviceControl"]["info"]["model"] = "GreenLine"
+@pytest.mark.parametrize("model", ["GreenLine", "GreenLine 1.30 TiW Plus", "TechLine S 1.24TW II"])
+def test_other_gas_boiler_models_remain_unmapped(discover, snapshot, model):
+    snapshot["smartDeviceControl"]["info"]["model"] = model
     device = discover(snapshot)
     assert device.create_entities_number() == []
     assert device.create_entities_sensor() == []
+
+
+@pytest.mark.parametrize(("properties", "locked"), [
+    ({"60": "0"}, {"ch", "dhw"}),          # whole GreenLine boiler off
+    ({"85": "1"}, {"ch"}),                 # heating in Eco
+    ({"87": "0"}, {"dhw"}),                # tank not connected
+    ({"81": "1", "88": "1"}, {"dhw"}),    # tank disinfection
+])
+async def test_greenline_uses_its_own_circuit_locks(discover, greenline, properties, locked):
+    boiler = discover(greenline)
+    assert boiler.can_set_temperature("ch") and boiler.can_set_temperature("dhw")
+    push(boiler, properties)
+    for circuit in ("ch", "dhw"):
+        assert boiler.can_set_temperature(circuit) is (circuit not in locked)
+        if circuit in locked:
+            with pytest.raises(HomeAssistantError):
+                await boiler.set_temperature(circuit, 50)
+    boiler._haier.async_send.assert_not_awaited()
+
+
+def test_hidden_greenline_thermometer_leaves_other_readings_and_setpoints_available(discover, greenline):
+    greenline["device"]["dhwControl"]["control"]["tank"]["isCurrentTemperatureShow"] = False
+    boiler = discover(greenline)
+    assert [sensor.translation_key for sensor in boiler.create_entities_sensor()] == ["boiler_ch_temperature"]
+    assert boiler.current_temperature("dhw") is None
+    assert boiler.current_temperature("ch") == 60
+    assert boiler.can_set_temperature("dhw")
+
+
+def test_live_model_change_waits_for_a_new_device_before_using_its_codes(discover, snapshot, greenline):
+    techline = discover(snapshot)
+    assert techline.described_differently(greenline)
+    techline.update_from_backend(greenline)
+    push(techline, {"5": "56"})
+    assert techline.device_model == "TechLine S 1.24TW"
+    for circuit in ("ch", "dhw"):
+        assert techline.current_temperature(circuit) is None
+        assert techline.target_temperature(circuit) is None
+        assert not techline.can_set_temperature(circuit)
+    rebuilt = discover(greenline)
+    assert rebuilt.device_model == "GreenLine 1.30 TiW"
+    assert rebuilt.target_temperature("dhw") == 56
 
 
 def test_offline_device_and_disconnected_websocket_disable_commands(discover, snapshot):
