@@ -120,7 +120,21 @@
                 }
             }
         },
+        "number": {
+            "boiler_ch_setpoint": {
+                "name": "Heating water setpoint"
+            },
+            "boiler_dhw_setpoint": {
+                "name": "Hot water tank setpoint"
+            }
+        },
         "sensor": {
+            "boiler_ch_temperature": {
+                "name": "Heating water temperature"
+            },
+            "boiler_dhw_temperature": {
+                "name": "Hot water tank temperature"
+            },
             "laundry_state": {
                 "state": {
                     "off": "Off",
@@ -153,6 +167,9 @@
         }
     },
     "exceptions": {
+        "boiler_setpoint_unavailable": {
+            "message": "The temperature setpoint for this circuit cannot be changed right now"
+        },
         "command_rejected": {
             "message": "{device}: the Haier Evo cloud rejected the command (code {code})"
         },

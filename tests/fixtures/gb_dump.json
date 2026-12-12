@@ -1,0 +1,428 @@
+{
+  "_": "TechLine S 1.24TW, issue #133. Relevant temperature attributes, their controls and cloud write locks from the first diagnostic. Synthetic discovery page and identifier.",
+  "backend_data": {
+    "presentation": {
+      "layout": {
+        "scrollContainer": [
+          {
+            "trackingData": {"component": {"componentName": "deviceList"}},
+            "state": {
+              "items": [
+                {
+                  "title": "Test boiler",
+                  "action": {"link": "haierevo://device?type=GB&deviceId=00:00:5e:00:53:33"}
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "devices": [
+    {
+      "device_id": "00:00:5e:00:53:33",
+      "backend_data": {
+        "smartDeviceControl": {
+          "info": {"model": "TechLine S 1.24TW"},
+          "status": "ONLINE",
+          "settings": {"firmware": {"value": "1.5.8"}},
+          "attributes": [
+            {
+              "type": "LIST",
+              "name": "160",
+              "description": "not found",
+              "currentValue": "0",
+              "defaultValue": "false",
+              "operationType": "G",
+              "commandName": "11",
+              "readable": true,
+              "writable": true,
+              "invisible": false,
+              "list": {
+                "type": "LIST",
+                "data": [{"data": "true", "name": "not found"}, {"data": "false", "name": "not found"}]
+              }
+            },
+            {
+              "type": "STEP",
+              "name": "17",
+              "description": "not found",
+              "currentValue": "35",
+              "defaultValue": "35",
+              "readable": true,
+              "writable": false,
+              "invisible": false,
+              "range": {"type": "STEP", "data": {"dataType": "Double", "step": "1", "minValue": "25", "maxValue": "45"}}
+            },
+            {
+              "type": "STEP",
+              "name": "16",
+              "description": "not found",
+              "currentValue": "50",
+              "defaultValue": "35",
+              "operationType": "I",
+              "readable": true,
+              "writable": true,
+              "invisible": false,
+              "range": {"type": "STEP", "data": {"dataType": "Double", "step": "1", "minValue": "25", "maxValue": "75"}}
+            },
+            {
+              "type": "LIST",
+              "name": "142",
+              "description": "not found",
+              "currentValue": "0",
+              "defaultValue": "false",
+              "operationType": "I",
+              "readable": true,
+              "writable": true,
+              "invisible": false,
+              "list": {
+                "type": "LIST",
+                "data": [{"data": "false", "name": "not found"}, {"data": "true", "name": "not found"}]
+              }
+            },
+            {
+              "type": "LIST",
+              "name": "61",
+              "description": "not found",
+              "currentValue": "1",
+              "defaultValue": "0",
+              "readable": true,
+              "writable": false,
+              "invisible": false,
+              "list": {
+                "type": "LIST",
+                "data": [
+                  {"data": "0", "name": "not found"},
+                  {"data": "1", "name": "not found"},
+                  {"data": "2", "name": "not found"}
+                ]
+              }
+            },
+            {
+              "type": "STEP",
+              "name": "8",
+              "description": "not found",
+              "currentValue": "35",
+              "defaultValue": "35",
+              "readable": true,
+              "writable": false,
+              "invisible": false,
+              "range": {"type": "STEP", "data": {"dataType": "Double", "step": "1", "minValue": "20", "maxValue": "45"}}
+            },
+            {
+              "type": "LIST",
+              "name": "101",
+              "description": "not found",
+              "currentValue": "1",
+              "defaultValue": "false",
+              "operationType": "I",
+              "readable": true,
+              "writable": true,
+              "invisible": false,
+              "list": {
+                "type": "LIST",
+                "data": [{"data": "false", "name": "not found"}, {"data": "true", "name": "not found"}]
+              }
+            },
+            {
+              "type": "STEP",
+              "name": "7",
+              "description": "not found",
+              "currentValue": "49",
+              "defaultValue": "35",
+              "operationType": "I",
+              "readable": true,
+              "writable": true,
+              "invisible": false,
+              "range": {"type": "STEP", "data": {"dataType": "Double", "step": "1", "minValue": "20", "maxValue": "85"}}
+            },
+            {
+              "type": "LIST",
+              "name": "127",
+              "description": "not found",
+              "currentValue": "0",
+              "defaultValue": "false",
+              "operationType": "I",
+              "readable": true,
+              "writable": false,
+              "invisible": false,
+              "list": {
+                "type": "LIST",
+                "data": [{"data": "false", "name": "not found"}, {"data": "true", "name": "not found"}]
+              }
+            },
+            {
+              "type": "STEP",
+              "name": "5",
+              "description": "not found",
+              "currentValue": "59",
+              "defaultValue": "0.0",
+              "readable": true,
+              "writable": false,
+              "invisible": false,
+              "range": {
+                "type": "STEP",
+                "data": {"dataType": "Double", "step": "1", "minValue": "0.0", "maxValue": "110.0"}
+              }
+            },
+            {
+              "type": "LIST",
+              "name": "156",
+              "description": "not found",
+              "currentValue": "1",
+              "defaultValue": "false",
+              "operationType": "I",
+              "readable": true,
+              "writable": true,
+              "invisible": false,
+              "list": {
+                "type": "LIST",
+                "data": [{"data": "false", "name": "not found"}, {"data": "true", "name": "not found"}]
+              }
+            },
+            {
+              "type": "STEP",
+              "name": "9",
+              "description": "not found",
+              "currentValue": "75",
+              "defaultValue": "75",
+              "readable": true,
+              "writable": false,
+              "invisible": false,
+              "range": {"type": "STEP", "data": {"dataType": "Double", "step": "1", "minValue": "45", "maxValue": "85"}}
+            },
+            {
+              "type": "LIST",
+              "name": "162",
+              "description": "not found",
+              "currentValue": "1",
+              "defaultValue": "false",
+              "operationType": "I",
+              "readable": true,
+              "writable": true,
+              "invisible": false,
+              "list": {
+                "type": "LIST",
+                "data": [{"data": "false", "name": "not found"}, {"data": "true", "name": "not found"}]
+              }
+            },
+            {
+              "type": "STEP",
+              "name": "15",
+              "description": "not found",
+              "currentValue": "53.50",
+              "readable": true,
+              "writable": false,
+              "invisible": false,
+              "range": {
+                "type": "STEP",
+                "data": {"dataType": "Double", "step": "1", "minValue": "-10.0", "maxValue": "100.0"}
+              }
+            },
+            {
+              "type": "LIST",
+              "name": "125",
+              "description": "not found",
+              "currentValue": "1",
+              "defaultValue": "false",
+              "operationType": "I",
+              "readable": true,
+              "writable": true,
+              "invisible": false,
+              "list": {
+                "type": "LIST",
+                "data": [{"data": "false", "name": "not found"}, {"data": "true", "name": "not found"}]
+              }
+            },
+            {
+              "type": "STEP",
+              "name": "18",
+              "description": "not found",
+              "currentValue": "60",
+              "defaultValue": "70",
+              "readable": true,
+              "writable": false,
+              "invisible": false,
+              "range": {"type": "STEP", "data": {"dataType": "Double", "step": "1", "minValue": "45", "maxValue": "75"}}
+            },
+            {
+              "type": "LIST",
+              "name": "100",
+              "description": "not found",
+              "currentValue": "1",
+              "defaultValue": "false",
+              "readable": true,
+              "writable": false,
+              "invisible": false,
+              "list": {
+                "type": "LIST",
+                "data": [{"data": "false", "name": "not found"}, {"data": "true", "name": "not found"}]
+              }
+            }
+          ],
+          "groupCommands": [{"name": "11", "desc": "not found", "attrNameList": ["93", "94", "92", "160", "95"]}],
+          "modifiers": [
+            {
+              "priority": 11,
+              "trigger": {
+                "operator": "OR",
+                "alarms": [
+                  "ctrBoardErr",
+                  "flameDetectionCircuitErr",
+                  "mainValveErr",
+                  "parasiticFlameAlarm",
+                  "opParametersErr",
+                  "displayBoardCommunicationErr",
+                  "chipCommunicationErr",
+                  "displayBoardResvErr",
+                  "r485CommunicationErr",
+                  "flameNotExtinguishAlarm",
+                  "sectionValve1Err",
+                  "sectionValve2Err",
+                  "waterSupplyValveErr",
+                  "ignitionErr",
+                  "airPressureSwitchOpenWithGasValveClose",
+                  "airPressureSwitchOpenWithGasValveOpen",
+                  "chOverheatingAlarm",
+                  "dhwOverheatingAlarm",
+                  "windPressureSwitchErr/fanErr",
+                  "windPressureSwitchCloseAlarm",
+                  "windPressureSwitchBreakAlarm",
+                  "waterPressureErr",
+                  "heatingOverspeedAlarm",
+                  "chSensorErr",
+                  "chSensorLocationErr",
+                  "chWaterLeakageAlarm",
+                  "chWaterPressureHighAlarm",
+                  "chWaterPressureLowAlarm",
+                  "cyclePumpStopWithWaterPressureSwitchClose",
+                  "cyclePumpRunWithWaterPressureSwitchOpen",
+                  "smokeNTCOpenAlarm",
+                  "smokeTempSensorOpenAlarm",
+                  "smokeTempSensorShortAlarm",
+                  "waterServoErr",
+                  "dhwSensorOpenShortAlarm",
+                  "dhwNTCOpenAlarm",
+                  "dhwTempSensorShortAlarm",
+                  "waterNTCOpenAlarm",
+                  "waterNTCShortAlarm",
+                  "chNTCOpenOrShortAlarm",
+                  "chOutWaterTempSensorOpenAlarm",
+                  "chOutWaterTempSensorShortAlarm",
+                  "chBackTempSensorOpenAlarm",
+                  "chBackTempSensorShortAlarm",
+                  "antifreezingGrade3Alarm",
+                  "outdoorTempSensorOpenAlarm",
+                  "outdoorTempSensorShortAlarm",
+                  "indoorTempSensorOpenAlarm",
+                  "indoorTempSensorShortAlarm",
+                  "alarmSensorErr",
+                  "alarmCommunicationErr",
+                  "coDensityExceedAlarm",
+                  "ch4DensityExceedAlarm",
+                  "tankTempSensorOpenAlarm",
+                  "tankTempSensorShortAlarm",
+                  "showerBackTempSensorOpenAlarm",
+                  "showerBackTempSensorShortAlarm",
+                  "solarTempSensorOpenAlarm",
+                  "solarTempSensorShortAlarm",
+                  "waterFluxTooLowAlarm",
+                  "drainPipeblockedAlarm",
+                  "smokePipeblockedAlarm",
+                  "otherErr"
+                ]
+              },
+              "actions": [
+                {"name": "7", "rewriteFields": "W", "writable": false},
+                {"name": "16", "rewriteFields": "W", "writable": false}
+              ]
+            },
+            {
+              "priority": 10,
+              "trigger": {
+                "operator": "OR",
+                "conditions": {"condition": [{"mode": "101", "values": ["false"]}, {"mode": "127", "values": ["true"]}]},
+                "alarms": []
+              },
+              "actions": [
+                {"name": "7", "rewriteFields": "W", "writable": false},
+                {"name": "16", "rewriteFields": "W", "writable": false}
+              ]
+            },
+            {
+              "priority": 7,
+              "trigger": {
+                "operator": "OR",
+                "conditions": {
+                  "condition": [
+                    {"mode": "142", "values": ["true"]},
+                    {"mode": "125", "values": ["false"]},
+                    {"mode": "61", "values": ["2"]}
+                  ]
+                },
+                "alarms": []
+              },
+              "actions": [{"name": "7", "rewriteFields": "W", "writable": false}]
+            },
+            {
+              "priority": 5,
+              "trigger": {
+                "operator": "AND",
+                "conditions": {"condition": [{"mode": "156", "values": ["false"]}]},
+                "alarms": []
+              },
+              "actions": [{"name": "16", "rewriteFields": "W", "writable": false}]
+            },
+            {
+              "priority": 4,
+              "trigger": {
+                "operator": "AND",
+                "conditions": {"condition": [{"mode": "100", "values": ["false"]}]},
+                "alarms": []
+              },
+              "actions": [{"name": "16", "rewriteFields": "W", "writable": false}]
+            },
+            {
+              "priority": 3,
+              "trigger": {
+                "operator": "AND",
+                "conditions": {"condition": [{"mode": "162", "values": ["true"]}, {"mode": "160", "values": ["true"]}]},
+                "alarms": []
+              },
+              "actions": [{"name": "16", "rewriteFields": "W", "writable": false}]
+            }
+          ],
+          "alarms": []
+        },
+        "device": {
+          "power": {"power": {"value": {"type": "LIST", "name": "101", "description": "onOffStatus"}}},
+          "chControl": {
+            "control": {
+              "targetTemperatureDefault": {"type": "STEP", "name": "7", "description": "chTargetTemperature"},
+              "targetTemperatureMin": {"type": "STEP", "name": "8", "description": "chTargetTemperatureMin"},
+              "targetTemperatureMax": {"type": "STEP", "name": "9", "description": "chTargetTemperatureMax"},
+              "currentTemperature": {"type": "STEP", "name": "5", "description": "chTemperature"},
+              "isCurrentTemperatureShow": true
+            },
+            "power": {"value": {"type": "LIST", "name": "125", "description": "chStatus"}}
+          },
+          "dhwControl": {
+            "control": {
+              "tankStatus": {"type": "LIST", "name": "100", "description": "boilerType"},
+              "tank": {
+                "targetTemperatureDefault": {"type": "STEP", "name": "16", "description": "tankTargetTemperature"},
+                "targetTemperatureMin": {"type": "STEP", "name": "17", "description": "tankTargetTemperatureMin"},
+                "targetTemperatureMax": {"type": "STEP", "name": "18", "description": "tankTargetTemperatureMax"},
+                "currentTemperature": {"type": "STEP", "name": "15", "description": "tankTemperature"},
+                "isCurrentTemperatureShow": true
+              }
+            },
+            "power": {"value": {"type": "LIST", "name": "156", "description": "dhwStatus"}}
+          }
+        }
+      }
+    }
+  ]
+}

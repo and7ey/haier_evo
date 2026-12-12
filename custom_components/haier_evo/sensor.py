@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
@@ -11,6 +13,9 @@ from homeassistant.core import HomeAssistant
 from . import api
 from .device_laundry import LAUNDRY_STATES
 from .entity import HaierEntity, async_setup_platform
+
+if TYPE_CHECKING:
+    from .device_gb import HaierGB
 
 
 async def async_setup_entry(hass: HomeAssistant, config_entry, async_add_entities) -> None:
@@ -128,6 +133,23 @@ class HaierWHTemperatureSensor(HaierSensor):
         self._device_attr_name = "current_temperature"
         self._attr_unique_id = f"{device.device_id}_{device.device_model}_temperature"
         self._attr_name = "Температура воды"
+
+
+class HaierBoilerTemperatureSensor(HaierEntity, SensorEntity):
+    _device: HaierGB
+    _attr_device_class = SensorDeviceClass.TEMPERATURE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+
+    def __init__(self, device: HaierGB, circuit: str) -> None:
+        super().__init__(device)
+        self._circuit = circuit
+        self._attr_translation_key = f"boiler_{circuit}_temperature"
+        self._attr_unique_id = f"{device.device_id}_{device.device_model}_{circuit}_temperature"
+
+    @property
+    def native_value(self) -> float | None:
+        return self._device.current_temperature(self._circuit)
 
 
 class HaierLaundrySensor(HaierSensor):
