@@ -9,10 +9,11 @@ from unittest.mock import AsyncMock
 
 import pytest
 from homeassistant.components.event.trigger import EventReceivedTrigger
-from homeassistant.core import callback
+from homeassistant.core import CoreState, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.trigger import TriggerConfig
+from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 from custom_components.haier_evo import const as C
@@ -280,4 +281,85 @@ async def test_reminder_store_survives_reload_and_is_removed_with_entry(
         assert key not in hass_storage
     finally:
         if hass.config_entries.async_get_entry(entry.entry_id):
+            await base.stop(hass, entry)
+
+
+@pytest.mark.parametrize("unload_before_start", [False, True])
+async def test_cold_start_waits_for_reminder_automations(
+    hass, aioclient_mock, ws_factory, events, monkeypatch, unload_before_start,
+):
+    entry = await base.start(hass, aioclient_mock, ws_factory, base.LAUNDRY)
+    washer = base.device_by_mac(entry, base.HW90["device_id"])
+    entity_id = er.async_get(hass).async_get_entity_id("event", C.DOMAIN, washer.laundry_events.unique_id)
+    store = maintenance.DrumCleanFeed(entry.runtime_data, entry).store
+    enabled = dt_util.utcnow() - timedelta(hours=1)
+    reminder = notification("while-offline", enabled + timedelta(minutes=5), washer.device_id)
+    await store.async_save({"enabled_at": enabled.isoformat(), "seen": {}})
+    await base.stop(hass, entry)
+    hass.config_entries.async_update_entry(entry, options={C.CONF_DRUM_CLEAN_REMINDERS: True})
+    hass.set_state(CoreState.not_running)
+    blocked_status = asyncio.Event()
+
+    async def waiting_for_cloud(*_args):
+        await blocked_status.wait()
+
+    monkeypatch.setattr(HaierClient, "async_get_device_status", waiting_for_cloud)
+    triggers = [
+        {"trigger": "event.received", "target": {"entity_id": [entity_id]},
+         "options": {"event_type": ["drum_clean_reminder"]}},
+        {"trigger": "event", "event_type": EVENT_TYPE, "event_data": {"type": "drum_clean_reminder"}},
+    ]
+    calls = []
+
+    @callback
+    def capture(event):
+        calls.append(event.data["index"])
+
+    remove = hass.bus.async_listen("drum_reminder_automation_test", capture)
+    polled = asyncio.Event()
+    real_poll = maintenance.DrumCleanFeed.async_poll
+
+    async def poll(feed, *args):
+        await real_poll(feed, *args)
+        polled.set()
+
+    monkeypatch.setattr(maintenance.DrumCleanFeed, "async_poll", poll)
+    aioclient_mock.get(feed_url(1), json=page(reminder))
+    try:
+        assert await async_setup_component(hass, "automation", {"automation": [
+            {"alias": f"Test reminder {index}", "triggers": [trigger],
+             "actions": [{"event": "drum_reminder_automation_test", "event_data": {"index": index}}]}
+            for index, trigger in enumerate(triggers)
+        ]})
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        assert entry.runtime_data.from_cache
+        await hass.async_block_till_done()
+        assert not polled.is_set()
+        assert not events
+
+        if unload_before_start:
+            await base.stop(hass, entry)
+            await hass.async_start()
+            await hass.async_block_till_done()
+            assert not polled.is_set()
+            assert calls == []
+        else:
+            await hass.async_start()
+            async with asyncio.timeout(3):
+                await polled.wait()
+            await hass.async_block_till_done()
+            assert sorted(calls) == [0, 1]
+            assert [event["notification_id"] for event in events] == ["while-offline"]
+            saved = await store.async_load()
+            assert set(saved["seen"]) == {"while-offline"}
+            polled.clear()
+            assert await hass.config_entries.async_reload(entry.entry_id)
+            async with asyncio.timeout(3):
+                await polled.wait()
+            await hass.async_block_till_done()
+            assert sorted(calls) == [0, 1]
+            assert [event["notification_id"] for event in events] == ["while-offline"]
+    finally:
+        remove()
+        if entry.state.name == "LOADED":
             await base.stop(hass, entry)

@@ -20,6 +20,7 @@ from aiohttp import (
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
+from homeassistant.helpers.start import async_at_started
 
 from . import const as C  # noqa: N812
 from .client import (
@@ -426,7 +427,12 @@ class Haier:
         if entry.options.get(C.CONF_DRUM_CLEAN_REMINDERS) and any(
             isinstance(device, HaierLaundry) and not device.is_dryer for device in self.devices
         ):
-            self._create_task(DrumCleanFeed(self, entry).async_run(), "drum clean reminders")
+            @callback
+            def start_drum_clean_feed(_hass: HomeAssistant) -> None:
+                self._create_task(DrumCleanFeed(self, entry).async_run(), "drum clean reminders")
+
+            # Automation triggers are attached during Home Assistant startup.
+            entry.async_on_unload(async_at_started(self.hass, start_drum_clean_feed))
         if self.from_cache:
             self._create_task(self._async_sync_from_cloud(), "initial refresh")
 
