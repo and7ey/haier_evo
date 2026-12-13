@@ -267,25 +267,60 @@ async def test_control_is_rechecked_after_token_wait(hass, aioclient_mock, ws_fa
     {"status": "PROGRAM_STARTED"},
     {"program": {"title": "Mixed", "status": "IN_PROGRESS"}},
 ])
-async def test_active_program_report_during_prepare_prevents_post(hass, aioclient_mock, ws_factory, monkeypatch, data):
+@pytest.mark.parametrize("during_prepare", [False, True])
+async def test_active_program_report_blocks_repeated_start(
+    hass, aioclient_mock, ws_factory, monkeypatch, data, during_prepare,
+):
     entry, washer, url = await washer_ready(hass, aioclient_mock, ws_factory)
     washer._apply_value(washer.codes["onOffStatus"], "0")
     assert washer.state == "off"
+    button = base.eid(hass, "button", f"{washer.device_id}_{washer.device_model}_laundry_start")
+    press = hass.services.async_call
+    older_request = entry.runtime_data._now()
+    active = {"event": "ProgramWasherBaseEvent", "data": data}
+    reported = False
 
     async def prepare(*_args):
-        washer.on_message({"event": "ProgramWasherBaseEvent", "data": data})
-        assert washer.state == "off"
-        assert washer.program_status == "IN_PROGRESS"
+        nonlocal reported
+        if during_prepare and not reported:
+            washer.on_message(active)
+            reported = True
         return "prepared-wash"
 
-    monkeypatch.setattr(entry.runtime_data.client, "async_prepare_washer_program", prepare)
+    prepare_mock = AsyncMock(side_effect=prepare)
+    monkeypatch.setattr(entry.runtime_data.client, "async_prepare_washer_program", prepare_mock)
     aioclient_mock.post(url + "/start", status=204)
     try:
-        with pytest.raises(HomeAssistantError) as error:
-            await washer.start()
-        assert error.value.translation_key == "laundry_cannot_start"
+        if not during_prepare:
+            washer.on_message(active)
+        for _ in range(2):
+            with pytest.raises(HomeAssistantError) as error:
+                await press("button", "press", {"entity_id": button}, blocking=True)
+            assert error.value.translation_key == "laundry_cannot_start"
+            assert washer.state == "off"
+        assert prepare_mock.await_count == int(during_prepare)
         assert outbound(aioclient_mock) == []
-        assert not washer._start_pending
+
+        terminal = deepcopy(washer.status_data)
+        terminal["program"] = {"status": "FINISHED"}
+        washer.update_from_backend(terminal, requested_at=older_request)
+        with pytest.raises(HomeAssistantError):
+            await press("button", "press", {"entity_id": button}, blocking=True)
+
+        incomplete = deepcopy(terminal)
+        incomplete["program"] = {}
+        device_part(incomplete)["attributes"] = []
+        washer.update_from_backend(incomplete, requested_at=entry.runtime_data._now())
+        with pytest.raises(HomeAssistantError):
+            await press("button", "press", {"entity_id": button}, blocking=True)
+        assert outbound(aioclient_mock) == []
+
+        if during_prepare:
+            washer.on_message({"event": "ProgramWasherBaseEvent", "data": {"status": "PROGRAM_FINISHED"}})
+        else:
+            washer.update_from_backend(terminal, requested_at=entry.runtime_data._now())
+        await press("button", "press", {"entity_id": button}, blocking=True)
+        assert [x[1].path.rsplit("/", 1)[-1] for x in outbound(aioclient_mock)] == ["start"]
     finally:
         await base.stop(hass, entry)
 

@@ -340,6 +340,7 @@ class HaierLaundry(HaierDevice):
         self._control_lock = asyncio.Lock()  # one command at a time
         self._start_pending = False
         self._active_program_reports = 0
+        self._active_while_off_at: float | None = None
         self._start_sent_at: float | None = None
         self._cancel_start_pending: Callable[[], None] | None = None
         self._program_parameters: dict = {}
@@ -432,21 +433,30 @@ class HaierLaundry(HaierDevice):
             for attr in device_part(data).get("attributes") or [] if isinstance(attr, dict)
         }
         self._observe_laundry_properties(properties)
-        if not self._start_pending:
-            return
         state = self.state
         reported_program = LAUNDRY_PROGRAM_STATES.get(self.program_status or "")
         power = _norm(properties.get(self.codes.get("onOffStatus", "")))
         phase = _norm(properties.get(self.codes.get("cyclePhase", "")))
+        confirms_inactive = self.connected and state in LAUNDRY_ACTION_STATES["start"] and (
+            reported_program in ("finished", "cancelled")
+            or (reported_program is None and (power == "0" or (power == "1" and phase == "0")))
+        )
+        if requested_at is not None and (
+            self._active_while_off_at is None or requested_at >= self._active_while_off_at
+        ):
+            if reported_program in ("running", "paused") and self.power is False:
+                self._active_while_off_at = self._haier._now()
+            elif confirms_inactive:
+                self._active_while_off_at = None
+        if not self._start_pending:
+            return
         if state in ("running", "paused") and (
             reported_program in ("running", "paused") or (power == "1" and phase.isdecimal() and phase != "0")
         ):
             self.clear_start_pending()
         elif (
             requested_at is not None and self._start_sent_at is not None
-            and requested_at >= self._start_sent_at and self.connected and state in LAUNDRY_ACTION_STATES["start"]
-            and (reported_program in ("finished", "cancelled")
-                 or (reported_program is None and (power == "0" or (power == "1" and phase == "0"))))
+            and requested_at >= self._start_sent_at and confirms_inactive
         ):
             self.clear_start_pending()
 
@@ -592,8 +602,13 @@ class HaierLaundry(HaierDevice):
             # the program changed: started, paused, finished, cancelled
             data = _d(message_dict.get("data"))
             program = data["program"] if isinstance(data.get("program"), dict) else data
-            active_without_power = (self.connected and self.power is False
-                                    and program.get("status") in ("PROGRAM_STARTED", "IN_PROGRESS", "STARTED", "PAUSED"))
+            status = _norm(program.get("status") or data.get("status")).upper().removeprefix("PROGRAM_")
+            program_state = LAUNDRY_PROGRAM_STATES.get(status)
+            active_without_power = self.power is False and program_state in ("running", "paused")
+            if active_without_power:
+                self._active_while_off_at = self._haier._now()
+            elif program_state in ("finished", "cancelled"):
+                self._active_while_off_at = None
             if isinstance(data.get("program"), dict):
                 self._apply_program(data["program"])
             elif data.get("status") in ("PROGRAM_STARTED", "PROGRAM_FINISHED"):
@@ -621,7 +636,7 @@ class HaierLaundry(HaierDevice):
         elif (not was_connected and self.connected
               or event == "deviceConnectionStatusEvent" and self.link_status == "GOOD" and previous_link != "GOOD"
               or self.connected and previous_power is False and self.power is True
-              or active_without_power):
+              or self.connected and active_without_power):
             self.refresh_requested = True
 
     def create_entities_sensor(self) -> list:
@@ -691,8 +706,12 @@ class HaierLaundry(HaierDevice):
         if self.remote_control is not True:
             # off on the machine, or the description does not say: the app sends nothing either
             raise self._control_error("laundry_remote_off")
-        if self.state not in LAUNDRY_ACTION_STATES[action] or (action != "start" and action not in self.actions):
-            raise self._control_error(translation_key, state=str(self.state))
+        state = self.state
+        # A live program report can arrive before the machine's power status.
+        if action == "start" and self._active_while_off_at is not None:
+            state = "running"
+        if state not in LAUNDRY_ACTION_STATES[action] or (action != "start" and action not in self.actions):
+            raise self._control_error(translation_key, state=str(state))
 
     async def _send_control(self, message: dict) -> None:
         if self._control_lock.locked():
