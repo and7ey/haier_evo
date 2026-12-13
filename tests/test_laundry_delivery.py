@@ -35,7 +35,7 @@ def idle_account():
 async def prepare(hass, aioclient_mock, ws_factory, mac=None):
     entry = await base.start(hass, aioclient_mock, ws_factory, idle_account(), {"laundry_control": True})
     device = base.device_by_mac(entry, mac or base.HW90["device_id"])
-    device.set_selected_program(device.programs[0]["title"])
+    device.set_selected_program(next(p["title"] for p in device.programs if "evo_template_id" not in p))
     return entry, device
 
 

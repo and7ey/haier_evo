@@ -263,7 +263,7 @@ async def test_laundry_control_with_the_option(hass, aioclient_mock, ws_factory)
     select = eid(hass, "select", f"{prefix}_laundry_program")
     start_button = eid(hass, "button", f"{prefix}_laundry_start")
     assert select and start_button
-    program = washer.programs[-1]["title"]
+    program = next(p["title"] for p in washer.programs if "evo_template_id" not in p)
     await hass.services.async_call("select", "select_option", {"entity_id": select, "option": program},
                                    blocking=True)
     assert washer.selected_program == program
