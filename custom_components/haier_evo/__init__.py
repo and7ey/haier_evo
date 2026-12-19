@@ -225,9 +225,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: HaierConfigEntry) -> boo
     haier.cache_store = cache
     haier.on_refreshed = _cache_saver(haier, cache)
     registry = dr.async_get(hass)
-    if (http_device := registry.async_get_device(identifiers={_HTTP_DEVICE})) is not None and (
-        entry.entry_id in http_device.config_entries
-    ):
+    http_device = registry.async_get_device_by_identifier(_HTTP_DEVICE, entry.entry_id)
+    if http_device is not None:
         registry.async_remove_device(http_device.id)
     entry.runtime_data = haier
     for device in haier.devices:
