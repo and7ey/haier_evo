@@ -143,15 +143,15 @@ def cacheable_description(data: Any) -> dict:
     return clean(data if isinstance(data, dict) else {})
 
 
-def command_names(payload: dict) -> set[str]:
-    """The attribute codes a command message sets.
+def command_values(payload: dict) -> dict[str, Any]:
+    """The attribute codes and values a command message sets.
 
     Not the name of a group command: every group command of an AC carries the
     same one, whatever attributes it sets.
     """
     commands = list(payload.get("commands") or []) + ([payload["command"]] if payload.get("command") else [])
-    names = {str(c.get("commandName")) for c in commands if isinstance(c, dict) and c.get("commandName")}
-    return names or ({str(payload["commandName"])} if payload.get("commandName") else set())
+    values = {str(c["commandName"]): c.get("value") for c in commands if isinstance(c, dict) and c.get("commandName")}
+    return values or ({str(payload["commandName"]): payload.get("value")} if payload.get("commandName") else {})
 
 
 def _rejected(err: Any) -> bool:
@@ -227,12 +227,11 @@ class Haier:
         self._ever_connected = False
         self._disconnected_since: float | None = self._now()
         self._pending: dict[str, dict] = {}  # trace -> command waiting for command_response
-        # Order of the commands sent: trace -> its number, and the number of
-        # the last command per (mac, attribute) and per mac. A re-send of an
-        # unconfirmed command must not undo a newer one (see _superseded).
+        # Track the order per trace and the last write per unit and attribute.
+        # An AC turn-on group may need a newer fan speed on retry (#136).
         self._sent_count = 0
         self._sent_number: dict[str, int] = {}
-        self._last_sent: dict[tuple[str, str], int] = {}
+        self._last_sent: dict[tuple[str, str], tuple[int, Any]] = {}
         # trace -> errNo of its command_response, for a service call still waiting
         self._waiters: dict[str, asyncio.Future] = {}
         self._unavailable_timer: CALLBACK_TYPE | None = None
@@ -804,7 +803,8 @@ class Haier:
                 # New firmware, attributes or rules: the entities and the
                 # profile were built from the old description (1.6).
                 self._schedule_rebuild(f"the cloud describes {device.device_name} differently")
-            if (devices is None or not device.absolute_commands) and device.synced and device.changed_at > started:
+            keep_newer = devices is None or preserve_newer_push or not device.absolute_commands
+            if keep_newer and device.synced and device.changed_at > started:
                 # A push or a command came in while the request was in flight:
                 # the REST snapshot is older than what the entity already shows.
                 # Only absolute commands need a targeted read-back to undo an
@@ -979,19 +979,48 @@ class Haier:
         which a heartbeat cannot see (#89, idea from the JampireX fork).
         Other commands are safe to repeat once on the fresh connection.
         """
+        mac = str(payload.get("macAddress") or "").lower()
+        device = self.get_device_by_id(mac)
+        ac = device if isinstance(device, HaierAC) else None
+        power = str(ac.config["status"]) if ac is not None else ""
+        if ac is not None and not _same_value(command_values(payload).get(power), "1"):
+            ac = None  # Only an AC turn-on needs the power check below.
+        reports = ac.power_reports if ac is not None else 0
         await asyncio.sleep(C.WS_ACK_TIMEOUT)
-        if trace not in self._pending:
-            self._sent_number.pop(trace, None)
+        missed_ack = trace in self._pending
+        if missed_ack:
+            retry = self._retry_payload(trace, payload)
+            if retry is None:
+                _LOGGER.debug("An unconfirmed command was superseded by a newer one, not re-sending it")
+                self._pending.pop(trace, None)
+            elif ac is not None and ac.power_reports != reports and command_applied(retry, ac.status_data):
+                # Only the ACK was lost. The unit already reported the requested values.
+                self._pending.pop(trace, None)
+            else:
+                await self._async_recover_command(payload, sent_ws)
+
+        number = self._sent_number.pop(trace, None)
+        lost = self._pending.pop(trace, None) is not None
+        if ac is not None:
+            if self._last_sent[mac, power][0] != number:
+                return  # A newer power command has its own watchdog.
+            # An ACK after a reconnect doesn't tell us whether the unit is
+            # running. Reconcile a missing or contradictory power report.
+            verify_power = not ac.status if ac.power_reports != reports else missed_ack
+            if not lost and verify_power:
+                await self._async_resync([ac], preserve_newer_push=True)
+        if not lost:
             return
-        if self._superseded(trace, payload):
-            # 22 °C unconfirmed, 24 °C sent since: re-sending 22 would set the
-            # unit to it while the UI shows 24. The newer command has a
-            # watchdog of its own.
-            self._pending.pop(trace, None)
-            self._sent_number.pop(trace, None)
-            _LOGGER.debug("An unconfirmed command was superseded by a newer one, not re-sending it")
-            return
-        self._sent_number.pop(trace, None)
+        self.lost_commands += 1
+        _LOGGER.error(
+            "Haier Evo did not confirm a command for %s, reading the real state back",
+            device.device_name if device else "unknown device",
+        )
+        if device is not None:
+            await self._async_resync([device], preserve_newer_push=ac is not None)
+
+    async def _async_recover_command(self, payload: dict, sent_ws: ClientWebSocketResponse) -> None:
+        """Replace the suspect connection and give a retry one more ACK interval."""
         start = self._is_laundry_start(payload)
         if start:
             _LOGGER.warning("Haier Evo did not confirm a start in %s s, reading state without repeating it", C.WS_ACK_TIMEOUT)
@@ -1009,37 +1038,48 @@ class Haier:
                 pass
             else:
                 await asyncio.sleep(C.WS_ACK_TIMEOUT)
-        if self._pending.pop(trace, None) is None:
-            return
-        self.lost_commands += 1
-        device = self.get_device_by_id(payload.get("macAddress") or "")
-        _LOGGER.error(
-            "Haier Evo did not confirm a command for %s, reading the real state back",
-            device.device_name if device else "unknown device",
-        )
-        if device is not None:
-            await self._async_resync([device])
 
-    def _superseded(self, trace: str, payload: dict) -> bool:
-        """A newer command went to the same unit since: to one of its attributes,
-        or, for a unit whose commands are actions (start, cancel of a washer),
-        any newer command at all."""
+    def _retry_payload(self, trace: str, payload: dict) -> dict | None:
+        """Return what is still safe to send, or None if a newer command replaced it."""
         number = self._sent_number.get(trace)
         if number is None:
-            return False
+            return None
         mac = str(payload.get("macAddress") or "").lower()
         device = self.get_device_by_id(mac)
-        keys = [(mac, "")] if device is not None and not device.absolute_commands else []
-        keys += [(mac, name) for name in command_names(payload)]
-        return any(self._last_sent.get(key, 0) > number for key in keys)
+        if device is not None and not device.absolute_commands and self._last_sent[mac, ""][0] > number:
+            return None  # Any newer action on a washer or dryer wins.
+        values = command_values(payload)
+        newer = {
+            name: last[1] for name in values
+            if (last := self._last_sent.get((mac, name))) and last[0] > number
+        }
+        if not newer:
+            return payload
+        if not isinstance(device, HaierAC) or not payload.get("commands"):
+            return None
+        power = str(device.config["status"])
+        if power in newer or not _same_value(values.get(power), "1"):
+            return None
+        # A speed change also repeats modifiers like quiet=off and turbo=off
+        # (#136). Never merge a conflicting action, e.g. start cleaning.
+        fan = str(device.config["fan_mode"])
+        if any(code != fan and not _same_value(value, values[code]) for code, value in newer.items()):
+            return None
+        if fan not in newer:
+            return payload  # Only identical modifiers were repeated.
+        # Keep the order and replace the default speed wherever it appears.
+        return {**payload, "commands": [
+            {**cmd, "value": newer[fan]} if str(cmd["commandName"]) == fan else cmd
+            for cmd in payload["commands"]
+        ]}
 
     def _count_sent(self, trace: str, payload: dict) -> None:
         self._sent_count += 1
         self._sent_number[trace] = self._sent_count
         mac = str(payload.get("macAddress") or "").lower()
-        self._last_sent[(mac, "")] = self._sent_count
-        for name in command_names(payload):
-            self._last_sent[(mac, name)] = self._sent_count
+        self._last_sent[mac, ""] = (self._sent_count, None)
+        for name, value in command_values(payload).items():
+            self._last_sent[mac, name] = (self._sent_count, value)
 
     def _is_laundry_start(self, payload: dict) -> bool:
         device = self.get_device_by_id(payload.get("macAddress") or "")
@@ -1068,7 +1108,6 @@ class Haier:
         is retried once on a fresh connection. If it still fails, the service
         call fails loudly instead of pretending it worked.
         """
-        data = json.dumps(payload)
         trace = payload.get("trace") if not retry and self._entry is not None else None
         for _attempt in range(2):
             ws = await self._async_wait_connected(C.WS_SEND_TIMEOUT)
@@ -1076,6 +1115,19 @@ class Haier:
                 if self._is_laundry_start(payload):
                     raise HaierCommandNotSent(translation_domain=C.DOMAIN, translation_key="command_failed")
                 break
+            outgoing = payload
+            if retry:
+                # Reconnecting can take seconds. An ACK, a new speed or an
+                # explicit OFF may have arrived since the watchdog woke up.
+                original = payload["trace"]
+                if original not in self._pending:
+                    return
+                updated = self._retry_payload(original, payload)
+                if updated is None:
+                    self._pending.pop(original, None)
+                    return
+                self._pending[original] = outgoing = updated
+            data = json.dumps(outgoing)
             if trace:
                 # Registered before the write: the answer may beat send_str.
                 self._pending[trace] = payload

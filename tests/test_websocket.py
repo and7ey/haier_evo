@@ -258,10 +258,10 @@ async def test_command_to_another_attribute_does_not_stop_a_resend(hass, setup_e
              "commands": [{"commandName": "5", "value": "2"}], "trace": "t-new"}]
     for payload in sent:
         haier._count_sent(payload["trace"], payload)
-    assert not haier._superseded("t-old", sent[0])
+    assert haier._retry_payload("t-old", sent[0]) == sent[0]
     same = {**sent[1], "commands": [{"commandName": "0", "value": "24"}], "trace": "t-newer"}
     haier._count_sent("t-newer", same)
-    assert haier._superseded("t-old", sent[0])
+    assert haier._retry_payload("t-old", sent[0]) is None
 
 
 async def test_laundry_start_is_not_resent_after_a_cancel(hass):
@@ -277,7 +277,7 @@ async def test_laundry_start_is_not_resent_after_a_cancel(hass):
               "command": {"commandName": "11", "value": "1"}, "trace": "t-cancel"}
     haier._count_sent("t-start", start)
     haier._count_sent("t-cancel", cancel)
-    assert haier._superseded("t-start", start)
+    assert haier._retry_payload("t-start", start) is None
 
 
 async def test_unconfirmed_command_is_resent_once(hass, setup_entry, ws_factory, caplog):
