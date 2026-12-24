@@ -1,4 +1,4 @@
-"""TechLine and GreenLine temperatures and setpoint services through Home Assistant."""
+"""TechLine and GreenLine sensors and setpoint services through Home Assistant."""
 from __future__ import annotations
 
 import asyncio
@@ -6,7 +6,7 @@ from copy import deepcopy
 from unittest.mock import patch
 
 import pytest
-from homeassistant.const import STATE_UNAVAILABLE, UnitOfTemperature
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, UnitOfTemperature
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 
@@ -61,6 +61,44 @@ async def test_boiler_circuits_use_separate_measurements_and_setpoints(
         await stop(hass, entry)
 
 
+async def test_techline_burner_and_disabled_hot_water_from_issue_133(hass, aioclient_mock, ws_factory):
+    entry = await start(hass, aioclient_mock, ws_factory, DUMP)
+    try:
+        ws = ws_factory.current
+        modulation = eid(hass, "sensor", f"{PREFIX}_burner_modulation")
+        flame = eid(hass, "binary_sensor", f"{PREFIX}_flame")
+        initial = hass.states.get(modulation)
+        assert float(initial.state) == 0
+        assert initial.attributes["unit_of_measurement"] == "%"
+        assert initial.attributes["state_class"] == "measurement"
+        assert hass.states.get(flame).state == "off"
+
+        # The second owner's Evo screen shows a blue flame at 34% and DHW off.
+        ws.feed({"event": "status", "macAddress": MAC, "payload": {"statuses": [
+            {"properties": {"31": "34", "107": "1", "5": "65", "7": "65", "100": "1",
+                            "156": "0", "15": "-0.50", "16": "60", "162": "0"}},
+        ]}})
+        await hass.async_block_till_done()
+        assert float(hass.states.get(modulation).state) == 34
+        assert hass.states.get(flame).state == "on"
+        assert float(hass.states.get(eid(hass, "sensor", f"{PREFIX}_ch_temperature")).state) == 65
+        assert float(hass.states.get(eid(hass, "number", f"{PREFIX}_ch_setpoint")).state) == 65
+        assert hass.states.get(eid(hass, "sensor", f"{PREFIX}_dhw_temperature")).state == STATE_UNKNOWN
+        assert hass.states.get(eid(hass, "number", f"{PREFIX}_dhw_setpoint")).state == STATE_UNAVAILABLE
+
+        # Separate pushes can arrive in either order. Never infer one reading from the other.
+        ws.feed({"event": "status", "macAddress": MAC, "payload": {"statuses": [{"properties": {"107": "0"}}]}})
+        await hass.async_block_till_done()
+        assert hass.states.get(flame).state == "off"
+        assert float(hass.states.get(modulation).state) == 34
+        ws.feed({"event": "status", "macAddress": MAC, "payload": {"statuses": [{"properties": {"31": "0"}}]}})
+        await hass.async_block_till_done()
+        assert float(hass.states.get(modulation).state) == 0
+        assert ws.sent == []
+    finally:
+        await stop(hass, entry)
+
+
 async def test_boilers_in_one_account_keep_their_own_attribute_codes(hass, aioclient_mock, ws_factory):
     account = deepcopy(DUMP)
     account["devices"].extend(GREENLINE["devices"])
@@ -70,11 +108,17 @@ async def test_boilers_in_one_account_keep_their_own_attribute_codes(hass, aiocl
     entry = await start(hass, aioclient_mock, ws_factory, account)
     try:
         ws = ws_factory.current
+        flame = eid(hass, "binary_sensor", f"{GREENLINE_PREFIX}_flame")
+        connected = eid(hass, "binary_sensor", f"{GREENLINE_PREFIX}_connected")
+        assert hass.states.get(flame).state == "on"
+        assert hass.states.get(connected).state == "on"
+        assert eid(hass, "sensor", f"{GREENLINE_PREFIX}_burner_modulation") is None
         # Code 5 measures heating water on TechLine but sets the tank target on GreenLine.
         ws.feed({"event": "status", "macAddress": GREENLINE_MAC, "payload": {"statuses": [
-            {"properties": {"0": "61.5", "5": "57"}},
+            {"properties": {"0": "61.5", "5": "57", "53": "0"}},
         ]}})
         await hass.async_block_till_done()
+        assert hass.states.get(flame).state == "off"
         assert float(hass.states.get(eid(hass, "sensor", f"{GREENLINE_PREFIX}_ch_temperature")).state) == 61.5
         assert float(hass.states.get(eid(hass, "number", f"{GREENLINE_PREFIX}_dhw_setpoint")).state) == 57
         assert float(hass.states.get(eid(hass, "sensor", f"{PREFIX}_ch_temperature")).state) == 59
@@ -90,6 +134,11 @@ async def test_boilers_in_one_account_keep_their_own_attribute_codes(hass, aiocl
         ):
             assert float(hass.states.get(eid(hass, platform, f"{PREFIX}_{suffix}")).state) == expected
         assert float(hass.states.get(eid(hass, "number", f"{GREENLINE_PREFIX}_dhw_setpoint")).state) == 57
+        ws.feed({"event": "deviceStatusEvent", "macAddress": GREENLINE_MAC, "payload": {"status": "OFFLINE"}})
+        await hass.async_block_till_done()
+        assert hass.states.get(connected).state == "off"
+        assert hass.states.get(eid(hass, "binary_sensor", f"{PREFIX}_connected")).state == "on"
+        assert ws.sent == []
     finally:
         await stop(hass, entry)
 

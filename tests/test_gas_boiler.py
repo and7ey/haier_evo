@@ -1,4 +1,4 @@
-"""Gas boiler command boundaries from the TechLine (#133) and GreenLine (#137) diagnostics."""
+"""Gas boiler readings and command boundaries from TechLine (#133) and GreenLine (#137)."""
 from __future__ import annotations
 
 from copy import deepcopy
@@ -44,6 +44,82 @@ def test_other_gas_boiler_models_remain_unmapped(discover, snapshot, model):
     device = discover(snapshot)
     assert device.create_entities_number() == []
     assert device.create_entities_sensor() == []
+    assert device.create_entities_binary_sensor() == []
+
+
+def test_greenline_modulation_requires_its_own_link(discover, greenline):
+    boiler = discover(deepcopy(greenline))
+    assert boiler.flame is True
+    assert boiler.burner_modulation is None
+    # #137 redacts this link. Simulate an explicit link in a live response.
+    greenline["device"]["sensors"]["gasPower"]["gasPower"]["link"] = {"type": "STEP", "name": "17"}
+    assert boiler.described_differently(greenline)
+    boiler = discover(greenline)
+    assert boiler.burner_modulation == 50
+    push(boiler, {"31": "34", "107": "0"})
+    assert boiler.burner_modulation == 50 and boiler.flame is True
+    push(boiler, {"17": "100", "53": "false"})
+    assert boiler.burner_modulation == 100 and boiler.flame is False
+    assert not boiler.described_differently(greenline)
+
+
+@pytest.mark.parametrize("damage", ["hidden", "different_link", "wrong_unit", "wrong_range", "writable", "unreadable"])
+def test_techline_only_exposes_a_valid_percentage_reading(discover, snapshot, damage):
+    screen = snapshot["device"]["sensors"]["gasPower"]["gasPower"]
+    attr = next(a for a in snapshot["smartDeviceControl"]["attributes"] if a["name"] == "31")
+    if damage == "hidden":
+        screen["isHidden"] = True
+    elif damage == "different_link":
+        screen["link"] = {"name": "5", "type": "STEP"}
+    elif damage == "wrong_unit":
+        screen["unit"] = "bar"
+    elif damage == "wrong_range":
+        attr["range"]["data"]["maxValue"] = "110"
+    elif damage == "writable":
+        attr["writable"] = True
+    else:
+        attr["readable"] = False
+    boiler = discover(snapshot)
+    assert boiler.burner_modulation is None
+    assert all(sensor.translation_key != "boiler_burner_modulation" for sensor in boiler.create_entities_sensor())
+    assert boiler.flame is (None if damage == "hidden" else False)
+    assert boiler.can_set_temperature("ch") and boiler.can_set_temperature("dhw")
+
+
+def test_burner_readings_do_not_reuse_stale_or_invalid_values(discover, snapshot):
+    boiler = discover(deepcopy(snapshot))
+    boiler.synced = False
+    push(boiler, {"5": "65"})
+    assert boiler.flame is None and boiler.burner_modulation is None
+    push(boiler, {"107": "true", "31": "34"})
+    boiler.update_from_backend(deepcopy(snapshot), requested_at=boiler.changed_at - 1)
+    assert boiler.flame is True and boiler.burner_modulation == 34
+    push(boiler, {"31": None})
+    assert boiler.flame is True and boiler.burner_modulation is None
+    push(boiler, {"107": None})
+    restored = discover(deepcopy(boiler.status_data))
+    assert restored.flame is None and restored.burner_modulation is None
+    for bad in ("-1", "101", "1.5", "NaN", "unknown"):
+        push(boiler, {"107": bad, "31": bad})
+        assert boiler.flame is None and boiler.burner_modulation is None
+    snapshot["device"]["sensors"]["gasPower"]["flameStatus"]["description"] = "anotherStatus"
+    assert boiler.described_differently(snapshot)
+    boiler.update_from_backend(snapshot)
+    assert boiler.flame is None and boiler.burner_modulation == 0
+
+
+def test_negative_half_degree_is_not_a_general_missing_temperature(discover, snapshot, greenline):
+    boiler = discover(snapshot)
+    push(boiler, {"15": "-0.50"})
+    assert boiler.current_temperature("dhw") == -0.5
+    push(boiler, {"156": "0"})
+    assert boiler.current_temperature("dhw") is None
+    push(boiler, {"15": "41.5"})
+    assert boiler.current_temperature("dhw") == 41.5
+    assert not boiler.can_set_temperature("dhw")
+    other = discover(greenline)
+    push(other, {"66": "0", "2": "-0.50"})
+    assert other.current_temperature("dhw") == -0.5
 
 
 @pytest.mark.parametrize(("properties", "locked"), [
@@ -79,6 +155,7 @@ def test_live_model_change_waits_for_a_new_device_before_using_its_codes(discove
     techline.update_from_backend(greenline)
     push(techline, {"5": "56"})
     assert techline.device_model == "TechLine S 1.24TW"
+    assert techline.flame is None and techline.burner_modulation is None
     for circuit in ("ch", "dhw"):
         assert techline.current_temperature(circuit) is None
         assert techline.target_temperature(circuit) is None

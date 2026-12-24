@@ -1,4 +1,4 @@
-"""Heating and hot-water tank circuits on supported Haier gas boilers."""
+"""Heating, hot-water tank and burner telemetry on supported Haier gas boilers."""
 from __future__ import annotations
 
 from math import isclose, isfinite
@@ -8,7 +8,8 @@ from . import config as CFG  # noqa: N812
 from . import const as C  # noqa: N812
 from .device import HaierCommandLocked, HaierDevice, _norm, device_part, format_number
 
-SUPPORTED_MODELS = ("TechLine S 1.24TW", "GreenLine 1.30 TiW")
+TECHLINE = "TechLine S 1.24TW"
+SUPPORTED_MODELS = (TECHLINE, "GreenLine 1.30 TiW")
 CIRCUITS = ("ch", "dhw")
 TEMPERATURE_ROLES = {
     "currentTemperature": "Temperature",
@@ -34,9 +35,50 @@ def _number(value: Any) -> float | None:
     return number if isfinite(number) else None
 
 
+def _flag(value: Any) -> bool | None:
+    return {"1": True, "0": False}.get(_norm(value))
+
+
 def _model(data: Any) -> str:
     model = _field(device_part(data), "info", "model")
     return model if isinstance(model, str) else ""
+
+
+def _burner_codes(data: Any) -> dict[str, str]:
+    """Resolve the two independent readings on Evo's burner display."""
+    screen = _field(data, "device", "sensors", "gasPower")
+    power = _field(screen, "gasPower")
+    model = _model(data)
+    if model not in SUPPORTED_MODELS or _field(power, "isHidden") is not False:
+        return {}
+
+    flame = _field(screen, "flameStatus")
+    link = _field(power, "link")
+    power_code = _field(link, "name") if isinstance(link, dict) else link
+    # Diagnostics redact link. Only TechLine has a matching Evo screenshot
+    # and samples with the burner both on and off (#133). Never use the
+    # screen's static value ("100") as a live reading.
+    if model == TECHLINE and link in (None, "**REDACTED**"):
+        power_code = "31"
+
+    codes = {}
+    for attr in device_part(data).get("attributes") or []:
+        code = _field(attr, "name")
+        if (not isinstance(code, str) or not code.isascii() or not code.isdigit()
+                or attr.get("readable") is not True or attr.get("writable") is not False):
+            continue
+        if (code == _field(flame, "name") and _field(flame, "description") == "flameStatus"
+                and _field(flame, "type") == attr.get("type") == "LIST"):
+            options = _field(attr, "list", "data")
+            if isinstance(options, list) and {_flag(_field(item, "data")) for item in options} == {True, False}:
+                codes["flame"] = code
+        if (code == power_code and _field(power, "unit") == "%" and attr.get("type") == "STEP"
+                and _field(link, "type") in (None, "STEP")):
+            bounds = _field(attr, "range", "data")
+            if (_field(bounds, "dataType") == "Integer"
+                    and [_number(_field(bounds, k)) for k in ("minValue", "maxValue", "step")] == [0, 100, 1]):
+                codes["modulation"] = code
+    return codes
 
 
 def _temperature_codes(data: Any) -> dict[tuple[str, str], str]:
@@ -81,7 +123,8 @@ class HaierGB(HaierDevice):
                         attr.get("writable") is True, str(attr.get("operationType")))
                        for attr in device_part(data).get("attributes") or []
                        if isinstance(attr, dict) and attr.get("name") in codes.values())
-        return (*HaierDevice.description_signature(data), tuple(sorted(codes.items())), tuple(flags))
+        return (*HaierDevice.description_signature(data), tuple(sorted(codes.items())), tuple(flags),
+                tuple(sorted(_burner_codes(data).items())))
 
     @property
     def config(self) -> CFG.HaierDeviceConfig:
@@ -92,6 +135,7 @@ class HaierGB(HaierDevice):
         self.device_model = _model(data)
         self._boiler_config = CFG.HaierDeviceConfig("GB")
         self._codes = _temperature_codes(data)
+        self._burner = _burner_codes(data)
         for attr in device_part(data).get("attributes") or []:
             if isinstance(attr, dict):
                 self._apply_value(attr.get("name"), attr.get("currentValue"))
@@ -102,7 +146,9 @@ class HaierGB(HaierDevice):
         self._raw.clear()
         # A model change schedules a rebuild. The old entities must never
         # address the new model: code 5 is a thermometer on one and a setpoint on the other.
-        self._codes = _temperature_codes(data) if _model(data) == self.device_model else {}
+        same_model = _model(data) == self.device_model
+        self._codes = _temperature_codes(data) if same_model else {}
+        self._burner = _burner_codes(data) if same_model else {}
         super().update_from_backend(data, requested_at=requested_at)
 
     def _handle_status_update(self, received_message: dict) -> None:
@@ -113,6 +159,15 @@ class HaierGB(HaierDevice):
             self._alarms_known = False
         super()._handle_status_update(received_message)
 
+    def _remember_pushed(self, properties: dict, alarms: Any = None) -> None:
+        super()._remember_pushed(properties, alarms)
+        # A partial push leaves other readings alone. An explicit null
+        # invalidates that reading both in HA and in the saved snapshot.
+        for code in self._burner.values():
+            if code in properties and properties[code] is None:
+                self._raw.pop(code, None)
+                self._cloud_attribute(code).pop("currentValue", None)
+
     def _set_alarms(self, alarms: Any) -> None:
         self._alarms_known = isinstance(alarms, list)
         super()._set_alarms(alarms)
@@ -122,21 +177,39 @@ class HaierGB(HaierDevice):
         attr = self._cloud_attribute(code) if code is not None else {}
         return attr if attr.get("type") == "STEP" and attr.get("readable") is True else {}
 
-    def _has_tank(self) -> bool:
-        link = _field(self.status_data, "device", "dhwControl", "control", "tankStatus")
+    @property
+    def flame(self) -> bool | None:
+        code = self._burner.get("flame")
+        return _flag(self._raw.get(code)) if code else None
+
+    @property
+    def burner_modulation(self) -> int | None:
+        code = self._burner.get("modulation")
+        value = _number(self._raw.get(code)) if code else None
+        return int(value) if value is not None and value.is_integer() and 0 <= value <= 100 else None
+
+    def _dhw_flag(self, section: str, key: str, description: str) -> bool | None:
+        link = _field(self.status_data, "device", "dhwControl", section, key)
         attr = self._cloud_attribute(_field(link, "name"))
-        return (_field(link, "type") == "LIST" and _field(link, "description") == "boilerType"
-                and attr.get("type") == "LIST" and attr.get("readable") is True
-                and _norm(self._raw.get(str(attr.get("name")))) == "1")
+        if (_field(link, "type") == "LIST" and _field(link, "description") == description
+                and attr.get("type") == "LIST" and attr.get("readable") is True):
+            return _flag(self._raw.get(str(attr.get("name"))))
+        return None
 
     def _temperature(self, circuit: str, role: str) -> float | None:
-        if circuit == "dhw" and not self._has_tank():
+        if circuit == "dhw" and not self._dhw_flag("control", "tankStatus", "boilerType"):
             return None
         attr = self._attr(circuit, role)
         return _number(self._raw.get(attr["name"])) if attr else None
 
     def current_temperature(self, circuit: str) -> float | None:
-        return self._temperature(circuit, "currentTemperature")
+        value = self._temperature(circuit, "currentTemperature")
+        # A TechLine without a tank still reports boilerType=1 (#133).
+        # Suppress only the observed placeholder while DHW is switched off.
+        if (circuit == "dhw" and self.device_model == TECHLINE and value == -0.5
+                and self._dhw_flag("power", "value", "dhwStatus") is False):
+            return None
+        return value
 
     def target_temperature(self, circuit: str) -> float | None:
         return self._temperature(circuit, "targetTemperatureDefault")
@@ -217,6 +290,18 @@ class HaierGB(HaierDevice):
         return [HaierBoilerSetpoint(self, circuit) for circuit in CIRCUITS if self._writable_target(circuit)]
 
     def create_entities_sensor(self) -> list:
-        from .sensor import HaierBoilerTemperatureSensor
+        from .sensor import HaierBoilerModulationSensor, HaierBoilerTemperatureSensor
 
-        return [HaierBoilerTemperatureSensor(self, circuit) for circuit in CIRCUITS if self._attr(circuit, "currentTemperature")]
+        sensors: list = [HaierBoilerTemperatureSensor(self, circuit) for circuit in CIRCUITS
+                         if self._attr(circuit, "currentTemperature")]
+        if "modulation" in self._burner:
+            sensors.append(HaierBoilerModulationSensor(self))
+        return sensors
+
+    def create_entities_binary_sensor(self) -> list:
+        from .binary_sensor import HaierBoilerFlameSensor, HaierConnectivitySensor
+
+        sensors: list = [HaierConnectivitySensor(self)]
+        if "flame" in self._burner:
+            sensors.append(HaierBoilerFlameSensor(self))
+        return sensors

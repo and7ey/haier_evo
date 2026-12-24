@@ -41,6 +41,11 @@
         }
     },
     "entity": {
+        "binary_sensor": {
+            "boiler_flame": {
+                "name": "Burner flame"
+            }
+        },
         "climate": {
             "conditioner": {
                 "state_attributes": {
@@ -129,6 +134,9 @@
             }
         },
         "sensor": {
+            "boiler_burner_modulation": {
+                "name": "Burner modulation"
+            },
             "boiler_ch_temperature": {
                 "name": "Heating water temperature"
             },

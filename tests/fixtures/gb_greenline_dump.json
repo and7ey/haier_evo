@@ -1,5 +1,5 @@
 {
-  "_": "GreenLine 1.30 TiW, issue #137. Temperature attributes, controls and applicable write locks from the diagnostic. Synthetic discovery page and identifier.",
+  "_": "GreenLine 1.30 TiW, issue #137. Temperature and burner readings, controls and applicable write locks from the diagnostic. Synthetic discovery page and identifier.",
   "backend_data": {
     "presentation": {
       "layout": {
@@ -189,6 +189,31 @@
             },
             {
               "type": "LIST",
+              "name": "53",
+              "description": "not found",
+              "currentValue": "1",
+              "defaultValue": "false",
+              "readable": true,
+              "writable": false,
+              "invisible": false,
+              "list": {
+                "type": "LIST",
+                "data": [{"data": "false", "name": "not found"}, {"data": "true", "name": "not found"}]
+              }
+            },
+            {
+              "type": "STEP",
+              "name": "17",
+              "description": "not found",
+              "currentValue": "50",
+              "defaultValue": "0",
+              "readable": true,
+              "writable": false,
+              "invisible": false,
+              "range": {"type": "STEP", "data": {"dataType": "Integer", "step": "1", "minValue": "0", "maxValue": "100"}}
+            },
+            {
+              "type": "LIST",
               "name": "71",
               "description": "not found",
               "currentValue": "1",
@@ -361,6 +386,12 @@
         },
         "device": {
           "power": {"power": {"value": {"type": "LIST", "name": "60", "description": "onOffStatus"}}},
+          "sensors": {
+            "gasPower": {
+              "gasPower": {"link": "**REDACTED**", "value": "100", "unit": "%", "isHidden": false},
+              "flameStatus": {"type": "LIST", "name": "53", "description": "flameStatus"}
+            }
+          },
           "chControl": {
             "control": {
               "targetTemperatureDefault": {"type": "STEP", "name": "3", "description": "chTargetTemperature"},

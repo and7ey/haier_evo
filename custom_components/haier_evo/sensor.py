@@ -7,7 +7,7 @@ from homeassistant.components.sensor import (
     SensorEntity,
     SensorStateClass,
 )
-from homeassistant.const import EntityCategory, UnitOfEnergy, UnitOfTemperature, UnitOfTime, UnitOfVolume
+from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfEnergy, UnitOfTemperature, UnitOfTime, UnitOfVolume
 from homeassistant.core import HomeAssistant
 
 from . import api
@@ -150,6 +150,18 @@ class HaierBoilerTemperatureSensor(HaierEntity, SensorEntity):
     @property
     def native_value(self) -> float | None:
         return self._device.current_temperature(self._circuit)
+
+
+class HaierBoilerModulationSensor(HaierSensor):
+    _attr_translation_key = "boiler_burner_modulation"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_icon = "mdi:gauge"
+
+    def __init__(self, device: HaierGB) -> None:
+        super().__init__(device)
+        self._device_attr_name = "burner_modulation"
+        self._attr_unique_id = f"{device.device_id}_{device.device_model}_burner_modulation"
 
 
 class HaierLaundrySensor(HaierSensor):
