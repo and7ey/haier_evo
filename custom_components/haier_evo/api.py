@@ -20,6 +20,7 @@ from aiohttp import (
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
+from homeassistant.helpers.start import async_at_started
 
 from . import const as C  # noqa: N812
 from .client import (
@@ -48,6 +49,7 @@ from .device_laundry import HaierLaundry
 from .device_ref import HaierREF  # noqa: F401
 from .device_wm import HaierWM  # noqa: F401
 from .logger import _LOGGER
+from .maintenance import DrumCleanFeed
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -423,6 +425,15 @@ class Haier:
                 self.hass, self._schedule_laundry_refresh, C.LAUNDRY_REFRESH_INTERVAL,
                 name=f"{C.DOMAIN} active laundry refresh", cancel_on_shutdown=True,
             ))
+        if entry.options.get(C.CONF_DRUM_CLEAN_REMINDERS) and any(
+            isinstance(device, HaierLaundry) and not device.is_dryer for device in self.devices
+        ):
+            @callback
+            def start_drum_clean_feed(_hass: HomeAssistant) -> None:
+                self._create_task(DrumCleanFeed(self, entry).async_run(), "drum clean reminders")
+
+            # Automation triggers are attached during Home Assistant startup.
+            entry.async_on_unload(async_at_started(self.hass, start_drum_clean_feed))
         if self.from_cache:
             self._create_task(self._async_sync_from_cloud(), "initial refresh")
 
