@@ -47,6 +47,9 @@
             }
         },
         "climate": {
+            "boiler_heating": {
+                "name": "Heating"
+            },
             "conditioner": {
                 "state_attributes": {
                     "preset_mode": {
@@ -117,6 +120,13 @@
             }
         },
         "water_heater": {
+            "boiler_tank": {
+                "name": "Hot water tank",
+                "state": {
+                    "on": "On",
+                    "off": "Off"
+                }
+            },
             "water_heater": {
                 "state": {
                     "off": "Off",
@@ -175,6 +185,9 @@
         }
     },
     "exceptions": {
+        "boiler_mode_read_only": {
+            "message": "Change the boiler mode in Evo. Set only the temperature in Home Assistant."
+        },
         "boiler_setpoint_unavailable": {
             "message": "The temperature setpoint for this circuit cannot be changed right now"
         },

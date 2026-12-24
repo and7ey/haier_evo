@@ -6,6 +6,8 @@ from copy import deepcopy
 from unittest.mock import patch
 
 import pytest
+from homeassistant.components.climate.const import ClimateEntityFeature
+from homeassistant.components.water_heater import WaterHeaterEntityFeature
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, UnitOfTemperature
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
@@ -61,6 +63,138 @@ async def test_boiler_circuits_use_separate_measurements_and_setpoints(
         await stop(hass, entry)
 
 
+@pytest.mark.parametrize(("dump", "prefix", "circuit", "platform", "measured_code", "target_code"), [
+    (DUMP, PREFIX, "ch", "climate", "5", "7"),
+    (DUMP, PREFIX, "dhw", "water_heater", "15", "16"),
+    (GREENLINE, GREENLINE_PREFIX, "ch", "climate", "0", "3"),
+    (GREENLINE, GREENLINE_PREFIX, "dhw", "water_heater", "2", "5"),
+])
+async def test_boiler_temperature_controls_share_the_existing_sensor_and_number(
+    hass, aioclient_mock, ws_factory, dump, prefix, circuit, platform, measured_code, target_code,
+):
+    entry = await start(hass, aioclient_mock, ws_factory, dump)
+    try:
+        ws = ws_factory.current
+        mac = dump["devices"][0]["device_id"]
+        control_id = eid(hass, platform, f"{prefix}_{circuit}_{platform}")
+        sensor_id = eid(hass, "sensor", f"{prefix}_{circuit}_temperature")
+        number_id = eid(hass, "number", f"{prefix}_{circuit}_setpoint")
+        control = hass.states.get(control_id)
+        number = hass.states.get(number_id)
+        attrs = control.attributes
+        assert attrs["current_temperature"] == float(hass.states.get(sensor_id).state)
+        assert attrs["temperature"] == float(number.state)
+        assert (attrs["min_temp"], attrs["max_temp"]) == (number.attributes["min"], number.attributes["max"])
+        assert attrs["target_temp_step"] == 1
+        if platform == "climate":
+            assert control.state == "heat"
+            assert attrs["hvac_modes"] == ["heat"]
+            assert attrs["supported_features"] == ClimateEntityFeature.TARGET_TEMPERATURE
+        else:
+            assert control.state == "on"
+            assert "operation_list" not in attrs
+            assert attrs["supported_features"] == WaterHeaterEntityFeature.TARGET_TEMPERATURE
+
+        target = int(attrs["temperature"]) + 1
+        await hass.services.async_call(
+            platform, "set_temperature", {"entity_id": control_id, "temperature": target}, blocking=True,
+        )
+        # A temperature change must send just one individual command, without switching power or mode.
+        (sent,) = ws.sent
+        assert sent["macAddress"] == mac
+        assert sent["action"] == "command"
+        assert sent["command"] == {"commandName": target_code, "value": str(target)}
+
+        ws.feed({"event": "status", "macAddress": mac, "payload": {"statuses": [
+            {"properties": {measured_code: "47", target_code: str(target)}},
+        ]}})
+        await hass.async_block_till_done()
+        updated = hass.states.get(control_id).attributes
+        assert updated["current_temperature"] == float(hass.states.get(sensor_id).state) == 47
+        assert updated["temperature"] == float(hass.states.get(number_id).state) == target
+        assert len(ws.sent) == 1
+    finally:
+        await stop(hass, entry)
+
+
+async def test_thermostats_refuse_mode_changes_and_invalid_temperatures(hass, aioclient_mock, ws_factory):
+    entry = await start(hass, aioclient_mock, ws_factory, DUMP)
+    try:
+        for platform, suffix, mode in (
+            ("climate", "ch_climate", "hvac_mode"),
+            ("water_heater", "dhw_water_heater", "operation_mode"),
+        ):
+            entity_id = eid(hass, platform, f"{PREFIX}_{suffix}")
+            with pytest.raises(HomeAssistantError) as err:
+                await hass.services.async_call(
+                    platform, "set_temperature", {"entity_id": entity_id, "temperature": 51, mode: "off"}, blocking=True,
+                )
+            assert err.value.translation_key == "boiler_mode_read_only"
+            for value in (50.5, 76):
+                with pytest.raises(HomeAssistantError):
+                    await hass.services.async_call(
+                        platform, "set_temperature", {"entity_id": entity_id, "temperature": value}, blocking=True,
+                    )
+        with pytest.raises(HomeAssistantError):
+            await hass.services.async_call(
+                "climate", "set_hvac_mode",
+                {"entity_id": eid(hass, "climate", f"{PREFIX}_ch_climate"), "hvac_mode": "off"}, blocking=True,
+            )
+        assert ws_factory.current.sent == []
+    finally:
+        await stop(hass, entry)
+
+
+async def test_thermostat_modes_and_cloud_locks_follow_each_circuit(hass, aioclient_mock, ws_factory):
+    entry = await start(hass, aioclient_mock, ws_factory, DUMP)
+    try:
+        ws = ws_factory.current
+        heating = eid(hass, "climate", f"{PREFIX}_ch_climate")
+        tank = eid(hass, "water_heater", f"{PREFIX}_dhw_water_heater")
+
+        async def update(properties, **extra):
+            ws.feed({"event": "status", "macAddress": MAC, "payload": {"statuses": [
+                {"properties": properties, **extra},
+            ]}})
+            await hass.async_block_till_done()
+
+        # A flame may be heating the tank alone. Do not equate it with central heating.
+        await update({"125": "0", "107": "1"})
+        ch = hass.states.get(heating)
+        assert ch.state == "off" and ch.attributes["hvac_modes"] == ["off"]
+        assert ch.attributes["current_temperature"] == 59 and ch.attributes["temperature"] is None
+        assert hass.states.get(tank).attributes["temperature"] == 50
+        with pytest.raises(HomeAssistantError):
+            await hass.services.async_call("climate", "set_temperature", {"entity_id": heating, "temperature": 50}, blocking=True)
+
+        # Eco locks heating, then the limits and both targets recover live.
+        await update({"125": "1", "142": "1", "9": "65"})
+        assert hass.states.get(heating).state == "heat"
+        assert hass.states.get(heating).attributes["temperature"] is None
+        await update({"142": "0", "156": "0"})
+        assert hass.states.get(heating).attributes["temperature"] == 49
+        assert hass.states.get(heating).attributes["max_temp"] == 65
+        assert hass.states.get(tank).state == "off"
+        assert hass.states.get(tank).attributes["temperature"] is None
+        with pytest.raises(HomeAssistantError):
+            await hass.services.async_call("water_heater", "set_temperature", {"entity_id": tank, "temperature": 51}, blocking=True)
+
+        await update({"156": "1"}, alarms=["ignitionErr"])
+        for entity_id in (tank, heating):
+            assert hass.states.get(entity_id).attributes["temperature"] is None
+        await update({"100": "0", "125": None}, alarms=[])
+        assert hass.states.get(tank).state == STATE_UNAVAILABLE
+        assert hass.states.get(heating).state == STATE_UNAVAILABLE
+        await update({"100": "1", "125": "1"})
+        assert hass.states.get(tank).attributes["temperature"] == 50
+        assert hass.states.get(heating).attributes["temperature"] == 49
+        await update({"101": "0"})
+        assert hass.states.get(tank).state == hass.states.get(heating).state == "off"
+        assert ws.sent == []
+    finally:
+        await stop(hass, entry)
+
+
 async def test_techline_burner_and_disabled_hot_water_from_issue_133(hass, aioclient_mock, ws_factory):
     entry = await start(hass, aioclient_mock, ws_factory, DUMP)
     try:
@@ -85,6 +219,11 @@ async def test_techline_burner_and_disabled_hot_water_from_issue_133(hass, aiocl
         assert float(hass.states.get(eid(hass, "number", f"{PREFIX}_ch_setpoint")).state) == 65
         assert hass.states.get(eid(hass, "sensor", f"{PREFIX}_dhw_temperature")).state == STATE_UNKNOWN
         assert hass.states.get(eid(hass, "number", f"{PREFIX}_dhw_setpoint")).state == STATE_UNAVAILABLE
+        heating = hass.states.get(eid(hass, "climate", f"{PREFIX}_ch_climate"))
+        tank = hass.states.get(eid(hass, "water_heater", f"{PREFIX}_dhw_water_heater"))
+        assert heating.attributes["current_temperature"] == heating.attributes["temperature"] == 65
+        assert tank.state == "off"
+        assert tank.attributes["current_temperature"] is None and tank.attributes["temperature"] is None
 
         # Separate pushes can arrive in either order. Never infer one reading from the other.
         ws.feed({"event": "status", "macAddress": MAC, "payload": {"statuses": [{"properties": {"107": "0"}}]}})

@@ -163,9 +163,9 @@ class HaierGB(HaierDevice):
         super()._remember_pushed(properties, alarms)
         # A partial push leaves other readings alone. An explicit null
         # invalidates that reading both in HA and in the saved snapshot.
-        for code in self._burner.values():
-            if code in properties and properties[code] is None:
-                self._raw.pop(code, None)
+        for code, value in properties.items():
+            if value is None:
+                self._raw.pop(str(code), None)
                 self._cloud_attribute(code).pop("currentValue", None)
 
     def _set_alarms(self, alarms: Any) -> None:
@@ -188,16 +188,24 @@ class HaierGB(HaierDevice):
         value = _number(self._raw.get(code)) if code else None
         return int(value) if value is not None and value.is_integer() and 0 <= value <= 100 else None
 
-    def _dhw_flag(self, section: str, key: str, description: str) -> bool | None:
-        link = _field(self.status_data, "device", "dhwControl", section, key)
+    def _linked_flag(self, description: str, *path: str) -> bool | None:
+        link = _field(self.status_data, "device", *path)
         attr = self._cloud_attribute(_field(link, "name"))
         if (_field(link, "type") == "LIST" and _field(link, "description") == description
                 and attr.get("type") == "LIST" and attr.get("readable") is True):
             return _flag(self._raw.get(str(attr.get("name"))))
         return None
 
+    def circuit_enabled(self, circuit: str) -> bool | None:
+        """A circuit can be enabled while the shared burner is idle or serving the other circuit."""
+        power = self._linked_flag("onOffStatus", "power", "power", "value")
+        enabled = self._linked_flag(circuit + "Status", circuit + "Control", "power", "value")
+        if power is None or enabled is None:
+            return None
+        return power and enabled
+
     def _temperature(self, circuit: str, role: str) -> float | None:
-        if circuit == "dhw" and not self._dhw_flag("control", "tankStatus", "boilerType"):
+        if circuit == "dhw" and not self._linked_flag("boilerType", "dhwControl", "control", "tankStatus"):
             return None
         attr = self._attr(circuit, role)
         return _number(self._raw.get(attr["name"])) if attr else None
@@ -207,7 +215,7 @@ class HaierGB(HaierDevice):
         # A TechLine without a tank still reports boilerType=1 (#133).
         # Suppress only the observed placeholder while DHW is switched off.
         if (circuit == "dhw" and self.device_model == TECHLINE and value == -0.5
-                and self._dhw_flag("power", "value", "dhwStatus") is False):
+                and self._linked_flag("dhwStatus", "dhwControl", "power", "value") is False):
             return None
         return value
 
@@ -251,6 +259,7 @@ class HaierGB(HaierDevice):
         target = self._writable_target(circuit)
         if (not target or not self.available or not self.connected or not self._haier.connected
                 or device_part(self.status_data).get("status") != "ONLINE"
+                or not self.circuit_enabled(circuit)
                 or not self._alarms_known or self.link_status == "LOST" or self.temperature_bounds(circuit) is None
                 or self.target_temperature(circuit) is None):
             return False
@@ -283,6 +292,16 @@ class HaierGB(HaierDevice):
         await self._send_single_command({
             "commandName": str(self._writable_target(circuit)["name"]), "value": format_number(on_grid),
         })
+
+    def create_entities_climate(self) -> list:
+        from .climate import HaierBoilerHeating
+
+        return [HaierBoilerHeating(self)] if self._writable_target("ch") else []
+
+    def create_entities_water_heater(self) -> list:
+        from .water_heater import HaierBoilerTank
+
+        return [HaierBoilerTank(self)] if self._writable_target("dhw") else []
 
     def create_entities_number(self) -> list:
         from .number import HaierBoilerSetpoint

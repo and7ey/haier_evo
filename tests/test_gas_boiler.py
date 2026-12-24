@@ -42,6 +42,8 @@ def push(boiler, properties, **extra):
 def test_other_gas_boiler_models_remain_unmapped(discover, snapshot, model):
     snapshot["smartDeviceControl"]["info"]["model"] = model
     device = discover(snapshot)
+    assert device.create_entities_climate() == []
+    assert device.create_entities_water_heater() == []
     assert device.create_entities_number() == []
     assert device.create_entities_sensor() == []
     assert device.create_entities_binary_sensor() == []
@@ -253,6 +255,9 @@ def test_incomplete_or_changed_target_description_disables_only_affected_control
     boiler = discover(snapshot)
     assert not boiler.can_set_temperature("ch")
     assert boiler.can_set_temperature("dhw")
+    if damage != "missing_limit":
+        assert boiler.create_entities_climate() == []
+    assert len(boiler.create_entities_water_heater()) == 1
 
 
 def test_shared_target_reference_cannot_write_either_circuit(discover, snapshot):
