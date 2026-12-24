@@ -250,9 +250,9 @@ async def test_heating_control_mode_and_external_thermostat_are_read_only(hass, 
         ws = ws_factory.current
         heating = eid(hass, "climate", f"{PREFIX}_ch_climate")
         attrs = hass.states.get(heating).attributes
-        assert attrs["ch_temp_control_mode"] == 1
+        assert attrs["ch_temp_control_mode"] == "heating_water"
         assert attrs["external_thermostat"] is False
-        for mode, external in (("2", "0"), ("0", "1"), (None, None)):
+        for mode, external, expected in (("2", "0", "outdoor"), ("0", "1", "indoor"), (None, None, None)):
             ws.feed({"event": "status", "macAddress": MAC, "payload": {"statuses": [
                 {"properties": {"61": mode, "127": external}},
             ]}})
@@ -262,7 +262,7 @@ async def test_heating_control_mode_and_external_thermostat_are_read_only(hass, 
             if mode is None:
                 assert "ch_temp_control_mode" not in attrs and "external_thermostat" not in attrs
             else:
-                assert attrs["ch_temp_control_mode"] == int(mode)
+                assert attrs["ch_temp_control_mode"] == expected
                 assert attrs["external_thermostat"] is (external == "1")
         assert ws.sent == []
     finally:

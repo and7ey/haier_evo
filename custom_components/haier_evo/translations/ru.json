@@ -48,7 +48,20 @@
         },
         "climate": {
             "boiler_heating": {
-                "name": "Отопление"
+                "name": "Отопление",
+                "state_attributes": {
+                    "ch_temp_control_mode": {
+                        "name": "Регулирование отопления",
+                        "state": {
+                            "indoor": "По комнатной температуре",
+                            "heating_water": "По температуре теплоносителя",
+                            "outdoor": "По наружной температуре"
+                        }
+                    },
+                    "external_thermostat": {
+                        "name": "Внешний термостат"
+                    }
+                }
             },
             "conditioner": {
                 "state_attributes": {

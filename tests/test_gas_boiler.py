@@ -110,6 +110,18 @@ def test_burner_readings_do_not_reuse_stale_or_invalid_values(discover, snapshot
     assert boiler.flame is None and boiler.burner_modulation == 0
 
 
+def test_techline_only_labels_known_heating_control_modes(discover, snapshot):
+    boiler = discover(snapshot)
+    push(boiler, {"61": "3"})
+    assert boiler.heating_control_attributes() == {"external_thermostat": False}
+    screen = snapshot["device"]["sensors"]["thermistorSensor"]
+    screen["outdoorValue"] = "1"
+    push(boiler, {"61": "1"})
+    assert boiler.heating_control_attributes() == {"external_thermostat": False}
+    del screen["thermostatOnOffLink"]
+    assert boiler.heating_control_attributes() == {}
+
+
 def test_negative_half_degree_is_not_a_general_missing_temperature(discover, snapshot, greenline):
     boiler = discover(snapshot)
     push(boiler, {"15": "-0.50"})

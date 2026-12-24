@@ -48,7 +48,20 @@
         },
         "climate": {
             "boiler_heating": {
-                "name": "Heating"
+                "name": "Heating",
+                "state_attributes": {
+                    "ch_temp_control_mode": {
+                        "name": "Heating control",
+                        "state": {
+                            "indoor": "Room temperature",
+                            "heating_water": "Heating water temperature",
+                            "outdoor": "Outdoor temperature"
+                        }
+                    },
+                    "external_thermostat": {
+                        "name": "External thermostat"
+                    }
+                }
             },
             "conditioner": {
                 "state_attributes": {

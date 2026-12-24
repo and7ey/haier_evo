@@ -196,24 +196,29 @@ class HaierGB(HaierDevice):
             return _flag(self._raw.get(str(attr.get("name"))))
         return None
 
-    def heating_control_attributes(self) -> dict[str, int | bool]:
-        """Report Evo's control mode code, not an outdoor temperature (#133)."""
+    def heating_control_attributes(self) -> dict[str, str | bool]:
+        """Report how TechLine regulates heating when Evo identifies the inputs (#133)."""
         path = ("sensors", "thermistorSensor")
-        result: dict[str, int | bool] = {}
+        result: dict[str, str | bool] = {}
+        screen = _field(self.status_data, "device", *path)
+        if self.device_model != TECHLINE or not isinstance(screen, dict):
+            return result
         thermostat = self._linked_flag("thermostatOnOffStatus", *path, "thermostatOnOffLink")
         if thermostat is not None:
             result["external_thermostat"] = thermostat
 
-        link = _field(self.status_data, "device", *path, "chTempControlLink")
+        link = screen.get("chTempControlLink")
         code = _field(link, "name")
         attr = self._cloud_attribute(code)
         options = _field(attr, "list", "data")
-        # Evo labels indoor and outdoor explicitly but leaves the third mode unnamed.
+        # Evo labels 0 and 2. The owner confirmed 1 with a 65 °C primary circuit (#133).
+        modes = {"0": "indoor", "1": "heating_water", "2": "outdoor"}
         if (isinstance(code, str) and _field(link, "description") == "chTempControlMode"
                 and _field(link, "type") == attr.get("type") == "LIST" and attr.get("readable") is True
-                and isinstance(options, list) and (mode := self._raw.get(code)) in ("0", "1", "2")
-                and any(_field(option, "data") == mode for option in options)):
-            result["ch_temp_control_mode"] = int(mode)
+                and screen.get("indoorValue") == "0" and screen.get("outdoorValue") == "2"
+                and isinstance(options, list) and {str(_field(option, "data")) for option in options} == modes.keys()
+                and (mode := self._raw.get(code)) is not None and mode in modes):
+            result["ch_temp_control_mode"] = modes[mode]
         return result
 
     def circuit_enabled(self, circuit: str) -> bool | None:
