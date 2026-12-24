@@ -50,7 +50,7 @@
 | Холодильник | C2F620* | ⚪ сообщение | в upstream-issue #79 температура камер показывалась как −38 °C |
 | Холодильник | A4F637CCMVU1 | ⚪ сообщение | upstream-issue #97 |
 | Холодильник | A4F742CGGU1 | ⚪ сообщение | upstream-issue #99 |
-| Газовый котёл | TechLine S 1.24TW | 🟢 устройство | [проверено управление температурой](https://github.com/and7ey/haier_evo/pull/135#issuecomment-7507300009) с прошивкой 1.5.8. [Скриншоты карточки и датчиков пламени и мощности в Home Assistant](https://github.com/and7ey/haier_evo/issues/133#issuecomment-8029556715) |
+| Газовый котёл | TechLine S 1.24TW | 🟢 устройство | с прошивкой 1.5.8 проверены [управление температурой](https://github.com/and7ey/haier_evo/pull/135#issuecomment-7507300009), [пламя и мощность](https://github.com/and7ey/haier_evo/issues/133#issuecomment-8029556715), [нагрев и ожидание](https://github.com/and7ey/haier_evo/issues/133#issuecomment-8031158683) |
 | Газовый котёл | GreenLine 1.30 TiW | 🟢 данные облака | отопление, бак ГВС и состояние пламени проверены по [диагностике из #137](https://github.com/and7ey/haier_evo/issues/137) |
 | Водонагреватель | ES80V-F7 | 🟢 устройство | всё, что описано ниже: режимы Eco/Max, дезинфекция, датчики, блокировки |
 | Водонагреватель | ES50V-F7 | 🟡 профиль | коды те же, что у ES80V-F7 |
