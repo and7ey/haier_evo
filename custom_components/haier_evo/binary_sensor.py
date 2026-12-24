@@ -157,6 +157,15 @@ class HaierFirmwareUpdateSensor(HaierBinarySensor):
         }
 
 
+class HaierBoilerProblemSensor(HaierProblemSensor):
+    _device: api.HaierGB
+
+    @property
+    def available(self) -> bool:
+        # A partial first update cannot confirm that there are no faults.
+        return super().available and self._device.alarms_known
+
+
 class HaierBoilerFlameSensor(HaierEntity, BinarySensorEntity):
     _device: api.HaierGB
     _attr_translation_key = "boiler_flame"

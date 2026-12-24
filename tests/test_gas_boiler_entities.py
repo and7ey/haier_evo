@@ -162,6 +162,7 @@ async def test_thermostat_modes_and_cloud_locks_follow_each_circuit(hass, aiocli
         await update({"125": "0", "107": "1"})
         ch = hass.states.get(heating)
         assert ch.state == "off" and ch.attributes["hvac_modes"] == ["off"]
+        assert ch.attributes["hvac_action"] == "off"
         assert ch.attributes["current_temperature"] == 59 and ch.attributes["temperature"] is None
         assert hass.states.get(tank).attributes["temperature"] == 50
         with pytest.raises(HomeAssistantError):
@@ -190,6 +191,7 @@ async def test_thermostat_modes_and_cloud_locks_follow_each_circuit(hass, aiocli
         assert hass.states.get(heating).attributes["temperature"] == 49
         await update({"101": "0"})
         assert hass.states.get(tank).state == hass.states.get(heating).state == "off"
+        assert hass.states.get(heating).attributes["hvac_action"] == "off"
         assert ws.sent == []
     finally:
         await stop(hass, entry)
@@ -221,6 +223,7 @@ async def test_techline_burner_and_disabled_hot_water_from_issue_133(hass, aiocl
         assert hass.states.get(eid(hass, "number", f"{PREFIX}_dhw_setpoint")).state == STATE_UNAVAILABLE
         heating = hass.states.get(eid(hass, "climate", f"{PREFIX}_ch_climate"))
         tank = hass.states.get(eid(hass, "water_heater", f"{PREFIX}_dhw_water_heater"))
+        assert heating.state == "heat" and heating.attributes["hvac_action"] == "heating"
         assert heating.attributes["current_temperature"] == heating.attributes["temperature"] == 65
         assert tank.state == "off"
         assert tank.attributes["current_temperature"] is None and tank.attributes["temperature"] is None
@@ -230,9 +233,101 @@ async def test_techline_burner_and_disabled_hot_water_from_issue_133(hass, aiocl
         await hass.async_block_till_done()
         assert hass.states.get(flame).state == "off"
         assert float(hass.states.get(modulation).state) == 34
+        idle = hass.states.get(heating.entity_id)
+        assert idle.state == "heat" and idle.attributes["hvac_action"] == "idle"
+        assert idle.attributes["temperature"] == 65
         ws.feed({"event": "status", "macAddress": MAC, "payload": {"statuses": [{"properties": {"31": "0"}}]}})
         await hass.async_block_till_done()
         assert float(hass.states.get(modulation).state) == 0
+        assert ws.sent == []
+    finally:
+        await stop(hass, entry)
+
+
+async def test_heating_control_mode_and_external_thermostat_are_read_only(hass, aioclient_mock, ws_factory):
+    entry = await start(hass, aioclient_mock, ws_factory, DUMP)
+    try:
+        ws = ws_factory.current
+        heating = eid(hass, "climate", f"{PREFIX}_ch_climate")
+        attrs = hass.states.get(heating).attributes
+        assert attrs["ch_temp_control_mode"] == 1
+        assert attrs["external_thermostat"] is False
+        for mode, external in (("2", "0"), ("0", "1"), (None, None)):
+            ws.feed({"event": "status", "macAddress": MAC, "payload": {"statuses": [
+                {"properties": {"61": mode, "127": external}},
+            ]}})
+            await hass.async_block_till_done()
+            attrs = hass.states.get(heating).attributes
+            assert attrs["temperature"] is None
+            if mode is None:
+                assert "ch_temp_control_mode" not in attrs and "external_thermostat" not in attrs
+            else:
+                assert attrs["ch_temp_control_mode"] == int(mode)
+                assert attrs["external_thermostat"] is (external == "1")
+        assert ws.sent == []
+    finally:
+        await stop(hass, entry)
+
+
+@pytest.mark.parametrize(("dump", "prefix", "flame", "dhw"), [
+    (DUMP, PREFIX, "107", "156"),
+    (GREENLINE, GREENLINE_PREFIX, "53", "66"),
+])
+async def test_heating_action_requires_unambiguous_burner_readings(
+    hass, aioclient_mock, ws_factory, dump, prefix, flame, dhw,
+):
+    entry = await start(hass, aioclient_mock, ws_factory, dump)
+    try:
+        ws = ws_factory.current
+        mac = dump["devices"][0]["device_id"]
+        heating = eid(hass, "climate", f"{prefix}_ch_climate")
+        for properties, action in (
+            ({flame: "1", dhw: "1"}, None),  # Either circuit could be heating.
+            ({flame: "0"}, "idle"),
+            ({dhw: "0", flame: "1"}, "heating"),
+            ({flame: None}, None),
+            ({flame: "1", dhw: None}, None),
+            ({dhw: "0"}, "heating"),
+        ):
+            ws.feed({"event": "status", "macAddress": mac, "payload": {"statuses": [{"properties": properties}]}})
+            await hass.async_block_till_done()
+            state = hass.states.get(heating)
+            assert state.state == "heat"
+            assert state.attributes.get("hvac_action") == action
+        assert ws.sent == []
+    finally:
+        await stop(hass, entry)
+
+
+@pytest.mark.parametrize(("dump", "prefix"), [(DUMP, PREFIX), (GREENLINE, GREENLINE_PREFIX)])
+async def test_boiler_diagnostics_use_live_alarms_and_evo_firmware_settings(
+    hass, aioclient_mock, ws_factory, dump, prefix,
+):
+    entry = await start(hass, aioclient_mock, ws_factory, dump)
+    try:
+        ws = ws_factory.current
+        mac = dump["devices"][0]["device_id"]
+        problem = eid(hass, "binary_sensor", f"{prefix}_problem")
+        firmware = hass.states.get(eid(hass, "binary_sensor", f"{prefix}_firmware_update"))
+        assert firmware.state == "on"
+        assert firmware.attributes["installed_version"] == "1.5.8"
+        assert firmware.attributes["auto_update"] is True
+        assert hass.states.get(problem).state == "off"
+
+        # Both diagnostics have an empty alarm list. Simulate a fault and its clearance.
+        async def report(alarms):
+            ws.feed({"event": "status", "macAddress": mac, "payload": {"statuses": [{"alarms": alarms}]}})
+            await hass.async_block_till_done()
+            return hass.states.get(problem)
+
+        fault = await report(["ignitionErr", "unlistedErr"])
+        assert fault.state == "on"
+        assert fault.attributes["alarms"] == ["ignitionErr", "unlistedErr"]
+        assert fault.attributes["errors"] == ["[1] Неисправность розжига.", "Неизвестная ошибка (unlistedErr)"]
+        assert (await report(None)).state == STATE_UNAVAILABLE
+        cleared = await report([])
+        assert cleared.state == "off"
+        assert cleared.attributes["alarms"] == cleared.attributes["errors"] == []
         assert ws.sent == []
     finally:
         await stop(hass, entry)
@@ -251,6 +346,9 @@ async def test_boilers_in_one_account_keep_their_own_attribute_codes(hass, aiocl
         connected = eid(hass, "binary_sensor", f"{GREENLINE_PREFIX}_connected")
         assert hass.states.get(flame).state == "on"
         assert hass.states.get(connected).state == "on"
+        greenline = hass.states.get(eid(hass, "climate", f"{GREENLINE_PREFIX}_ch_climate"))
+        assert "ch_temp_control_mode" not in greenline.attributes
+        assert "external_thermostat" not in greenline.attributes
         assert eid(hass, "sensor", f"{GREENLINE_PREFIX}_burner_modulation") is None
         # Code 5 measures heating water on TechLine but sets the tank target on GreenLine.
         ws.feed({"event": "status", "macAddress": GREENLINE_MAC, "payload": {"statuses": [

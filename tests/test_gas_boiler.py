@@ -225,12 +225,15 @@ async def test_evo_locks_are_checked_again_when_writing(discover, snapshot, prop
 
 async def test_incomplete_cached_state_and_stale_rest_cannot_reenable_writes(discover, snapshot):
     boiler = discover(deepcopy(snapshot))
+    problem = next(sensor for sensor in boiler.create_entities_binary_sensor() if sensor.unique_id.endswith("_problem"))
     assert boiler.can_set_temperature("ch")
     boiler.synced = False  # restored at startup from the cached description
     assert not boiler.can_set_temperature("ch")
     push(boiler, {"5": "40"})
     assert not boiler.can_set_temperature("ch")
+    assert not problem.available
     boiler.update_from_backend(deepcopy(snapshot))
+    assert problem.available and not problem.is_on
     assert boiler.can_set_temperature("ch")
     push(boiler, {"125": "0"})
     boiler.update_from_backend(snapshot, requested_at=boiler.changed_at - 1)

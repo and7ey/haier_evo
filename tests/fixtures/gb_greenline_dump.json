@@ -26,7 +26,11 @@
         "smartDeviceControl": {
           "info": {"model": "GreenLine 1.30 TiW"},
           "status": "ONLINE",
-          "settings": {"firmware": {"value": "1.5.8"}},
+          "settings": {"firmware": {"value": "1.5.8", "updateRequired": true, "autoUpdate": {"enabled": true}}},
+          "errors": {
+            "alarmToResult": {"ignitionErr": {"text": "[1] Неисправность розжига."}},
+            "undefinedAlarm": {"text": "Неизвестная ошибка"}
+          },
           "attributes": [
             {
               "type": "LIST",

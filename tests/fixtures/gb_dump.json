@@ -26,7 +26,11 @@
         "smartDeviceControl": {
           "info": {"model": "TechLine S 1.24TW"},
           "status": "ONLINE",
-          "settings": {"firmware": {"value": "1.5.8"}},
+          "settings": {"firmware": {"value": "1.5.8", "updateRequired": true, "autoUpdate": {"enabled": true}}},
+          "errors": {
+            "alarmToResult": {"ignitionErr": {"text": "[1] Неисправность розжига."}},
+            "undefinedAlarm": {"text": "Неизвестная ошибка"}
+          },
           "attributes": [
             {
               "type": "LIST",
@@ -424,6 +428,12 @@
         "device": {
           "power": {"power": {"value": {"type": "LIST", "name": "101", "description": "onOffStatus"}}},
           "sensors": {
+            "thermistorSensor": {
+              "chTempControlLink": {"type": "LIST", "name": "61", "description": "chTempControlMode"},
+              "indoorValue": "0",
+              "outdoorValue": "2",
+              "thermostatOnOffLink": {"type": "LIST", "name": "127", "description": "thermostatOnOffStatus"}
+            },
             "gasPower": {
               "gasPower": {"link": "**REDACTED**", "value": "100", "unit": "%", "isHidden": false},
               "flameStatus": {"type": "LIST", "name": "107", "description": "flameStatus"}

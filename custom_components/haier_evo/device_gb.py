@@ -156,7 +156,7 @@ class HaierGB(HaierDevice):
             # A partial first push makes some values live, but cannot confirm the
             # power, limits, tank or interlocks from the saved description.
             self._raw.clear()
-            self._alarms_known = False
+            self.alarms_known = False
         super()._handle_status_update(received_message)
 
     def _remember_pushed(self, properties: dict, alarms: Any = None) -> None:
@@ -169,7 +169,7 @@ class HaierGB(HaierDevice):
                 self._cloud_attribute(code).pop("currentValue", None)
 
     def _set_alarms(self, alarms: Any) -> None:
-        self._alarms_known = isinstance(alarms, list)
+        self.alarms_known = isinstance(alarms, list)
         super()._set_alarms(alarms)
 
     def _attr(self, circuit: str, role: str) -> dict:
@@ -195,6 +195,26 @@ class HaierGB(HaierDevice):
                 and attr.get("type") == "LIST" and attr.get("readable") is True):
             return _flag(self._raw.get(str(attr.get("name"))))
         return None
+
+    def heating_control_attributes(self) -> dict[str, int | bool]:
+        """Report Evo's control mode code, not an outdoor temperature (#133)."""
+        path = ("sensors", "thermistorSensor")
+        result: dict[str, int | bool] = {}
+        thermostat = self._linked_flag("thermostatOnOffStatus", *path, "thermostatOnOffLink")
+        if thermostat is not None:
+            result["external_thermostat"] = thermostat
+
+        link = _field(self.status_data, "device", *path, "chTempControlLink")
+        code = _field(link, "name")
+        attr = self._cloud_attribute(code)
+        options = _field(attr, "list", "data")
+        # Evo labels indoor and outdoor explicitly but leaves the third mode unnamed.
+        if (isinstance(code, str) and _field(link, "description") == "chTempControlMode"
+                and _field(link, "type") == attr.get("type") == "LIST" and attr.get("readable") is True
+                and isinstance(options, list) and (mode := self._raw.get(code)) in ("0", "1", "2")
+                and any(_field(option, "data") == mode for option in options)):
+            result["ch_temp_control_mode"] = int(mode)
+        return result
 
     def circuit_enabled(self, circuit: str) -> bool | None:
         """A circuit can be enabled while the shared burner is idle or serving the other circuit."""
@@ -260,7 +280,7 @@ class HaierGB(HaierDevice):
         if (not target or not self.available or not self.connected or not self._haier.connected
                 or device_part(self.status_data).get("status") != "ONLINE"
                 or not self.circuit_enabled(circuit)
-                or not self._alarms_known or self.link_status == "LOST" or self.temperature_bounds(circuit) is None
+                or not self.alarms_known or self.link_status == "LOST" or self.temperature_bounds(circuit) is None
                 or self.target_temperature(circuit) is None):
             return False
         # Only enable a circuit whose cloud description supplies its write locks.
@@ -318,9 +338,14 @@ class HaierGB(HaierDevice):
         return sensors
 
     def create_entities_binary_sensor(self) -> list:
-        from .binary_sensor import HaierBoilerFlameSensor, HaierConnectivitySensor
+        from .binary_sensor import (
+            HaierBoilerFlameSensor,
+            HaierBoilerProblemSensor,
+            HaierConnectivitySensor,
+            HaierFirmwareUpdateSensor,
+        )
 
-        sensors: list = [HaierConnectivitySensor(self)]
+        sensors: list = [HaierConnectivitySensor(self), HaierBoilerProblemSensor(self), HaierFirmwareUpdateSensor(self)]
         if "flame" in self._burner:
             sensors.append(HaierBoilerFlameSensor(self))
         return sensors
