@@ -42,6 +42,9 @@
     },
     "entity": {
         "binary_sensor": {
+            "boiler_power": {
+                "name": "Boiler power"
+            },
             "boiler_flame": {
                 "name": "Burner flame"
             }

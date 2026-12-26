@@ -157,6 +157,8 @@ class HaierGB(HaierDevice):
             # power, limits, tank or interlocks from the saved description.
             self._raw.clear()
             self.alarms_known = False
+            # Only a fresh REST description can confirm a cached firmware offer.
+            self._firmware.pop("updateRequired", None)
         super()._handle_status_update(received_message)
 
     def _remember_pushed(self, properties: dict, alarms: Any = None) -> None:
@@ -221,9 +223,16 @@ class HaierGB(HaierDevice):
             result["ch_temp_control_mode"] = modes[mode]
         return result
 
+    @property
+    def power_on(self) -> bool | None:
+        """Main power as reported by Evo, independent of both circuits and the flame."""
+        if _model(self.status_data) != self.device_model:
+            return None
+        return self._linked_flag("onOffStatus", "power", "power", "value")
+
     def circuit_enabled(self, circuit: str) -> bool | None:
         """A circuit can be enabled while the shared burner is idle or serving the other circuit."""
-        power = self._linked_flag("onOffStatus", "power", "power", "value")
+        power = self.power_on
         enabled = self._linked_flag(circuit + "Status", circuit + "Control", "power", "value")
         if power is None or enabled is None:
             return None
@@ -345,12 +354,18 @@ class HaierGB(HaierDevice):
     def create_entities_binary_sensor(self) -> list:
         from .binary_sensor import (
             HaierBoilerFlameSensor,
+            HaierBoilerPowerSensor,
             HaierBoilerProblemSensor,
             HaierConnectivitySensor,
             HaierFirmwareUpdateSensor,
         )
 
-        sensors: list = [HaierConnectivitySensor(self), HaierBoilerProblemSensor(self), HaierFirmwareUpdateSensor(self)]
+        sensors: list = [
+            HaierConnectivitySensor(self),
+            HaierBoilerProblemSensor(self),
+            HaierFirmwareUpdateSensor(self),
+            HaierBoilerPowerSensor(self),
+        ]
         if "flame" in self._burner:
             sensors.append(HaierBoilerFlameSensor(self))
         return sensors
