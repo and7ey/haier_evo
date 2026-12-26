@@ -166,6 +166,24 @@ class HaierBoilerProblemSensor(HaierProblemSensor):
         return super().available and self._device.alarms_known
 
 
+class HaierBoilerPowerSensor(HaierEntity, BinarySensorEntity):
+    _device: api.HaierGB
+    _attr_translation_key = "boiler_power"
+    _attr_icon = "mdi:power"
+
+    def __init__(self, device: api.HaierGB) -> None:
+        super().__init__(device)
+        self._attr_unique_id = f"{device.device_id}_{device.device_model}_power"
+
+    @property
+    def available(self) -> bool:
+        return super().available and self._device.connected and self._device.link_status != "LOST"
+
+    @property
+    def is_on(self) -> bool | None:
+        return self._device.power_on
+
+
 class HaierBoilerFlameSensor(HaierEntity, BinarySensorEntity):
     _device: api.HaierGB
     _attr_translation_key = "boiler_flame"

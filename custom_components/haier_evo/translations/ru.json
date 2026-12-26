@@ -42,6 +42,9 @@
     },
     "entity": {
         "binary_sensor": {
+            "boiler_power": {
+                "name": "Питание котла"
+            },
             "boiler_flame": {
                 "name": "Пламя горелки"
             }

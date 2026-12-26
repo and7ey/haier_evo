@@ -299,6 +299,40 @@ async def test_heating_action_requires_unambiguous_burner_readings(
         await stop(hass, entry)
 
 
+@pytest.mark.parametrize(("dump", "prefix", "power", "ch", "dhw"), [
+    (DUMP, PREFIX, "101", "125", "156"),
+    (GREENLINE, GREENLINE_PREFIX, "60", "71", "66"),
+])
+async def test_boiler_power_is_read_only_and_independent_of_both_circuits(
+    hass, aioclient_mock, ws_factory, dump, prefix, power, ch, dhw,
+):
+    entry = await start(hass, aioclient_mock, ws_factory, dump)
+    try:
+        ws = ws_factory.current
+        mac = dump["devices"][0]["device_id"]
+        sensor = eid(hass, "binary_sensor", f"{prefix}_power")
+        assert hass.states.get(sensor).state == "on"
+        assert eid(hass, "switch", f"{prefix}_power") is None
+        for properties, expected in (
+            ({ch: "0", dhw: "0"}, "on"),
+            ({power: "0"}, "off"),
+            ({power: None}, STATE_UNKNOWN),
+            ({power: "1"}, "on"),
+            ({power: "2"}, STATE_UNKNOWN),
+            ({power: "true"}, "on"),
+        ):
+            ws.feed({"event": "status", "macAddress": mac, "payload": {"statuses": [{"properties": properties}]}})
+            await hass.async_block_till_done()
+            assert hass.states.get(sensor).state == expected
+
+        ws.feed({"event": "deviceStatusEvent", "macAddress": mac, "payload": {"status": "OFFLINE"}})
+        await hass.async_block_till_done()
+        assert hass.states.get(sensor).state == STATE_UNAVAILABLE
+        assert ws.sent == []
+    finally:
+        await stop(hass, entry)
+
+
 @pytest.mark.parametrize(("dump", "prefix"), [(DUMP, PREFIX), (GREENLINE, GREENLINE_PREFIX)])
 async def test_boiler_diagnostics_use_live_alarms_and_evo_firmware_settings(
     hass, aioclient_mock, ws_factory, dump, prefix,
