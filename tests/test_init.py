@@ -273,12 +273,16 @@ async def test_diagnostics_are_for_administrators_only(hass: HomeAssistant, setu
 async def test_debug_switch_device_of_1_1_is_removed(hass: HomeAssistant, config_entry, mock_cloud, ws_factory):
     """The device of the HTTP switches (removed in 1.2.0) leaves the registry, as in 1.7."""
     registry = dr.async_get(hass)
-    old = registry.async_get_or_create(
-        config_entry_id=config_entry.entry_id, identifiers={(DOMAIN, f"{DOMAIN}_http_switch")}
-    )
+    identifiers = {(DOMAIN, f"{DOMAIN}_http_switch")}
+    # Another account may have the same legacy device identifier.
+    other_entry = MockConfigEntry(domain=DOMAIN, unique_id="other@example.com_ru")
+    other_entry.add_to_hass(hass)
+    other = registry.async_get_or_create(config_entry_id=other_entry.entry_id, identifiers=identifiers)
+    old = registry.async_get_or_create(config_entry_id=config_entry.entry_id, identifiers=identifiers)
     mock_cloud()
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
     assert registry.async_get(old.id) is None
+    assert registry.async_get(other.id) is not None
     await hass.config_entries.async_unload(config_entry.entry_id)
     await hass.async_block_till_done()
