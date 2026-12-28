@@ -35,7 +35,7 @@ from .client import (
     HaierError,
     HaierRateLimitError,
 )
-from .const import CONF_LAUNDRY_CONTROL, CONF_REGION, CONF_TOKENS, DOMAIN, REGIONS
+from .const import CONF_DRUM_CLEAN_REMINDERS, CONF_LAUNDRY_CONTROL, CONF_REGION, CONF_TOKENS, DOMAIN, REGIONS
 from .logger import _LOGGER
 
 # autocomplete lets password managers fill the form (idea of 1.2)
@@ -181,10 +181,11 @@ class HaierEvoOptionsFlow(OptionsFlowWithReload):
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
-            return self.async_create_entry(
-                data={CONF_LAUNDRY_CONTROL: bool(user_input.get(CONF_LAUNDRY_CONTROL))}
-            )
-        schema = vol.Schema({vol.Required(CONF_LAUNDRY_CONTROL, default=False): bool})
+            return self.async_create_entry(data={**self.config_entry.options, **user_input})
+        schema = vol.Schema({
+            vol.Required(CONF_LAUNDRY_CONTROL, default=False): bool,
+            vol.Optional(CONF_DRUM_CLEAN_REMINDERS): bool,
+        })
         return self.async_show_form(
             step_id="init",
             data_schema=self.add_suggested_values_to_schema(schema, dict(self.config_entry.options)),

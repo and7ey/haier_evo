@@ -487,6 +487,13 @@ class HaierClient:
 
         return await self._async_retrying(get, idempotent=True)
 
+    async def async_get_notifications(self, page: int) -> dict:
+        payload = await self.async_get(urljoin(C.API_PATH, C.API_NOTIFICATIONS.format(region=self.region, page=page)))
+        data = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(data, dict) or not isinstance(data.get("notifications"), list):
+            raise HaierConnectionError("Notifications page has no list")
+        return data
+
     async def async_get_devices_page(self) -> dict:
         data = await self.async_get(self._url(C.API_DEVICES))
         data = (data or {}).get("data") if isinstance(data, dict) else None
