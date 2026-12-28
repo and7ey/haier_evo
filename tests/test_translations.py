@@ -13,6 +13,7 @@ import copy
 import json
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 from homeassistant.components.climate import const as climate_const
 from homeassistant.components.climate.const import HVACMode
@@ -22,6 +23,8 @@ from homeassistant.exceptions import HomeAssistantError
 from custom_components.haier_evo import config as CFG  # noqa: N812
 from custom_components.haier_evo.device_ac import HaierAC
 from custom_components.haier_evo.device_wh import HaierWH
+from custom_components.haier_evo.number import HaierBoilerSetpoint
+from custom_components.haier_evo.sensor import HaierBoilerTemperatureSensor
 
 from .test_devices import EVO, start, stop
 
@@ -174,6 +177,11 @@ def test_entity_keys_of_the_code_are_translated():
         (Path(f).stem, k) for f, text in CODE.items()
         for k in re.findall(r"""_attr_translation_key = ["'](\w+)["']""", text)
     }
+    # Boiler entities select their translation key for the circuit they describe.
+    boiler = SimpleNamespace(device_id="test", device_model="TechLine S 1.24TW")
+    for circuit in ("ch", "dhw"):
+        keys.add(("number", HaierBoilerSetpoint(boiler, circuit).translation_key))
+        keys.add(("sensor", HaierBoilerTemperatureSensor(boiler, circuit).translation_key))
     assert keys
     assert sorted(f"{p}.{k}" for p, k in keys if k not in EN.get("entity", {}).get(p, {})) == []
     assert sorted(f"{p}.{k}" for p, ks in EN.get("entity", {}).items() for k in ks if (p, k) not in keys) == []

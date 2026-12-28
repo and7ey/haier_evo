@@ -41,7 +41,28 @@
         }
     },
     "entity": {
+        "binary_sensor": {
+            "boiler_flame": {
+                "name": "Burner flame"
+            }
+        },
         "climate": {
+            "boiler_heating": {
+                "name": "Heating",
+                "state_attributes": {
+                    "ch_temp_control_mode": {
+                        "name": "Heating control",
+                        "state": {
+                            "indoor": "Room temperature",
+                            "heating_water": "Heating water temperature",
+                            "outdoor": "Outdoor temperature"
+                        }
+                    },
+                    "external_thermostat": {
+                        "name": "External thermostat"
+                    }
+                }
+            },
             "conditioner": {
                 "state_attributes": {
                     "preset_mode": {
@@ -112,6 +133,13 @@
             }
         },
         "water_heater": {
+            "boiler_tank": {
+                "name": "Hot water tank",
+                "state": {
+                    "on": "On",
+                    "off": "Off"
+                }
+            },
             "water_heater": {
                 "state": {
                     "off": "Off",
@@ -120,7 +148,24 @@
                 }
             }
         },
+        "number": {
+            "boiler_ch_setpoint": {
+                "name": "Heating water setpoint"
+            },
+            "boiler_dhw_setpoint": {
+                "name": "Hot water tank setpoint"
+            }
+        },
         "sensor": {
+            "boiler_burner_modulation": {
+                "name": "Burner modulation"
+            },
+            "boiler_ch_temperature": {
+                "name": "Heating water temperature"
+            },
+            "boiler_dhw_temperature": {
+                "name": "Hot water tank temperature"
+            },
             "laundry_state": {
                 "state": {
                     "off": "Off",
@@ -153,6 +198,12 @@
         }
     },
     "exceptions": {
+        "boiler_mode_read_only": {
+            "message": "Change the boiler mode in Evo. Set only the temperature in Home Assistant."
+        },
+        "boiler_setpoint_unavailable": {
+            "message": "The temperature setpoint for this circuit cannot be changed right now"
+        },
         "command_rejected": {
             "message": "{device}: the Haier Evo cloud rejected the command (code {code})"
         },

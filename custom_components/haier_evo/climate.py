@@ -3,12 +3,15 @@ from __future__ import annotations
 from typing import Any
 
 from homeassistant.components.climate import ClimateEntity
-from homeassistant.components.climate.const import HVACMode
+from homeassistant.components.climate.const import ClimateEntityFeature, HVACAction, HVACMode
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import api
+from . import const as C  # noqa: N812
+from .boiler_thermostat import HaierBoilerThermostat
 from .entity import HaierEntity, async_setup_platform
 from .logger import _LOGGER
 
@@ -17,6 +20,56 @@ async def async_setup_entry(
     hass: HomeAssistant, config_entry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
     async_setup_platform(hass, config_entry, async_add_entities, "climate")
+
+
+class HaierBoilerHeating(HaierBoilerThermostat, ClimateEntity):
+    """Thermostat for heating water, with the circuit mode reported by Evo."""
+
+    _circuit = "ch"
+    _attr_translation_key = "boiler_heating"
+    _attr_icon = "mdi:radiator"
+    _attr_supported_features = ClimateEntityFeature.TARGET_TEMPERATURE
+
+    def __init__(self, device: api.HaierGB) -> None:
+        super().__init__(device)
+        self._attr_unique_id = f"{device.device_id}_{device.device_model}_ch_climate"
+
+    @property
+    def hvac_mode(self) -> HVACMode | None:
+        enabled = self._device.circuit_enabled(self._circuit)
+        if enabled is None:
+            return None
+        return HVACMode.HEAT if enabled else HVACMode.OFF
+
+    @property
+    def hvac_action(self) -> HVACAction | None:
+        """Report what the burner is doing separately from the selected mode."""
+        mode = self.hvac_mode
+        if mode is None:
+            return None
+        if mode == HVACMode.OFF:
+            return HVACAction.OFF
+        flame = self._device.flame
+        if flame is False:
+            return HVACAction.IDLE
+        # A lit burner can be serving the tank instead of central heating.
+        if flame is True and self._device.circuit_enabled("dhw") is False:
+            return HVACAction.HEATING
+        return None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return self._device.heating_control_attributes()
+
+    @property
+    def hvac_modes(self) -> list[HVACMode]:
+        # Show only the current mode. There is no verified command to change it.
+        mode = self.hvac_mode
+        return [mode] if mode is not None else []
+
+    async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
+        if hvac_mode != self.hvac_mode:
+            raise ServiceValidationError(translation_domain=C.DOMAIN, translation_key="boiler_mode_read_only")
 
 
 # https://developers.home-assistant.io/docs/core/entity/climate

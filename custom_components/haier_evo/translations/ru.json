@@ -41,7 +41,28 @@
         }
     },
     "entity": {
+        "binary_sensor": {
+            "boiler_flame": {
+                "name": "Пламя горелки"
+            }
+        },
         "climate": {
+            "boiler_heating": {
+                "name": "Отопление",
+                "state_attributes": {
+                    "ch_temp_control_mode": {
+                        "name": "Регулирование отопления",
+                        "state": {
+                            "indoor": "По комнатной температуре",
+                            "heating_water": "По температуре теплоносителя",
+                            "outdoor": "По наружной температуре"
+                        }
+                    },
+                    "external_thermostat": {
+                        "name": "Внешний термостат"
+                    }
+                }
+            },
             "conditioner": {
                 "state_attributes": {
                     "preset_mode": {
@@ -112,6 +133,13 @@
             }
         },
         "water_heater": {
+            "boiler_tank": {
+                "name": "Бак ГВС",
+                "state": {
+                    "on": "Включён",
+                    "off": "Выключен"
+                }
+            },
             "water_heater": {
                 "state": {
                     "off": "Выключен",
@@ -120,7 +148,24 @@
                 }
             }
         },
+        "number": {
+            "boiler_ch_setpoint": {
+                "name": "Заданная температура воды в контуре отопления"
+            },
+            "boiler_dhw_setpoint": {
+                "name": "Заданная температура воды в баке ГВС"
+            }
+        },
         "sensor": {
+            "boiler_burner_modulation": {
+                "name": "Мощность горелки"
+            },
+            "boiler_ch_temperature": {
+                "name": "Температура воды в контуре отопления"
+            },
+            "boiler_dhw_temperature": {
+                "name": "Температура воды в баке ГВС"
+            },
             "laundry_state": {
                 "state": {
                     "off": "Выключена",
@@ -153,6 +198,12 @@
         }
     },
     "exceptions": {
+        "boiler_mode_read_only": {
+            "message": "Режим котла можно изменить в Evo. В Home Assistant задайте только температуру."
+        },
+        "boiler_setpoint_unavailable": {
+            "message": "Сейчас нельзя изменить заданную температуру этого контура"
+        },
         "command_rejected": {
             "message": "{device}: облако Haier Evo отклонило команду (код {code})"
         },

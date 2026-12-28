@@ -43,6 +43,7 @@ from .device import (  # noqa: F401
     parsefloat,
 )
 from .device_ac import HaierAC  # noqa: F401
+from .device_gb import HaierGB
 from .device_laundry import HaierLaundry
 from .device_ref import HaierREF  # noqa: F401
 from .device_wm import HaierWM  # noqa: F401
@@ -973,11 +974,11 @@ class Haier:
     async def _async_ack_watchdog(
         self, trace: str, payload: dict, sent_ws: ClientWebSocketResponse
     ) -> None:
-        """No command_response in time: recover the socket and read back a start.
+        """Recover the socket when Evo does not acknowledge a command.
 
         Catches the session that accepts writes but no longer delivers them,
         which a heartbeat cannot see (#89, idea from the JampireX fork).
-        Other commands are safe to repeat once on the fresh connection.
+        Read back boiler setpoints and laundry starts without replaying them.
         """
         mac = str(payload.get("macAddress") or "").lower()
         device = self.get_device_by_id(mac)
@@ -997,7 +998,7 @@ class Haier:
                 # Only the ACK was lost. The unit already reported the requested values.
                 self._pending.pop(trace, None)
             else:
-                await self._async_recover_command(payload, sent_ws)
+                await self._async_recover_command(device, payload, sent_ws)
 
         number = self._sent_number.pop(trace, None)
         lost = self._pending.pop(trace, None) is not None
@@ -1019,11 +1020,13 @@ class Haier:
         if device is not None:
             await self._async_resync([device], preserve_newer_push=ac is not None)
 
-    async def _async_recover_command(self, payload: dict, sent_ws: ClientWebSocketResponse) -> None:
-        """Replace the suspect connection and give a retry one more ACK interval."""
-        start = self._is_laundry_start(payload)
-        if start:
-            _LOGGER.warning("Haier Evo did not confirm a start in %s s, reading state without repeating it", C.WS_ACK_TIMEOUT)
+    async def _async_recover_command(
+        self, device: HaierDevice | None, payload: dict, sent_ws: ClientWebSocketResponse
+    ) -> None:
+        """Replace the suspect connection and retry only commands safe to repeat."""
+        send_once = self._send_only_once(device, payload)
+        if send_once:
+            _LOGGER.warning("Haier Evo did not confirm a command in %s s, reading state without repeating it", C.WS_ACK_TIMEOUT)
         else:
             _LOGGER.warning("Haier Evo did not confirm a command in %s s, re-sending it", C.WS_ACK_TIMEOUT)
         # Only the socket the command went out on is suspect: commands sent
@@ -1031,7 +1034,7 @@ class Haier:
         if sent_ws is self._ws and not sent_ws.closed:
             self._connected.clear()
             await sent_ws.close()
-        if not start:
+        if not send_once:
             try:
                 await self.async_send(payload, retry=True)
             except HomeAssistantError:
@@ -1081,9 +1084,12 @@ class Haier:
         for name, value in command_values(payload).items():
             self._last_sent[mac, name] = (self._sent_count, value)
 
-    def _is_laundry_start(self, payload: dict) -> bool:
-        device = self.get_device_by_id(payload.get("macAddress") or "")
-        return device is not None and device.absolute_commands is False and payload.get("action") == "operation"
+    @staticmethod
+    def _send_only_once(device: HaierDevice | None, payload: dict) -> bool:
+        # A boiler's live limits and interlocks can change after the first write.
+        return isinstance(device, HaierGB) or (
+            device is not None and device.absolute_commands is False and payload.get("action") == "operation"
+        )
 
     async def _async_wait_connected(self, wait: float) -> ClientWebSocketResponse | None:
         if self.connected:
@@ -1109,10 +1115,12 @@ class Haier:
         call fails loudly instead of pretending it worked.
         """
         trace = payload.get("trace") if not retry and self._entry is not None else None
+        device = self.get_device_by_id(payload.get("macAddress") or "")
+        send_once = self._send_only_once(device, payload)
         for _attempt in range(2):
             ws = await self._async_wait_connected(C.WS_SEND_TIMEOUT)
             if ws is None:
-                if self._is_laundry_start(payload):
+                if send_once:
                     raise HaierCommandNotSent(translation_domain=C.DOMAIN, translation_key="command_failed")
                 break
             outgoing = payload
@@ -1142,8 +1150,11 @@ class Haier:
                 self._connected.clear()
                 with suppress(Exception):
                     await ws.close()
-                if self._is_laundry_start(payload):
-                    break  # A failed write may already have started the machine.
+                if send_once:
+                    if isinstance(device, HaierGB):
+                        # The frame may already have reached the unit before send_str failed.
+                        self._create_task(self._async_resync([device], preserve_newer_push=True), "boiler read-back")
+                    break
                 continue
             except BaseException:
                 # Cancelled mid-write: no watchdog will ever clear the entry.

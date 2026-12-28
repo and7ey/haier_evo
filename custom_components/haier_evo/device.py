@@ -628,6 +628,9 @@ class HaierDevice:
     def create_entities_sensor(self) -> list:
         return []
 
+    def create_entities_number(self) -> list:
+        return []
+
     # noinspection PyMethodMayBeStatic
     def create_entities_binary_sensor(self) -> list:
         return []
@@ -651,6 +654,7 @@ class HaierDevice:
         backend_data: dict | None = None,
     ) -> HaierDevice:
         from .device_ac import HaierAC
+        from .device_gb import HaierGB
         from .device_laundry import LAUNDRY_TYPES, HaierLaundry
         from .device_ref import HaierREF
         from .device_wh import HaierWH
@@ -659,6 +663,8 @@ class HaierDevice:
         device_cls: type[HaierDevice]
         if device_type in LAUNDRY_TYPES and HaierLaundry.describes(backend_data):
             device_cls = HaierLaundry  # the current format of washers and dryers
+        elif device_type == "GB" and HaierGB.describes(backend_data):
+            device_cls = HaierGB
         else:
             device_cls = {
                 "AC": HaierAC,

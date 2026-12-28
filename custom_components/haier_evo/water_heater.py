@@ -1,22 +1,45 @@
-"""Water heaters (1.0): temperature, Eco / Max, on and off."""
+"""Electric water heaters and the hot-water tank of a gas boiler."""
 from __future__ import annotations
 
 from typing import Any
 
 from homeassistant.components.water_heater import (
     STATE_OFF,
+    STATE_ON,
     WaterHeaterEntity,
     WaterHeaterEntityFeature,
 )
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 
+from .boiler_thermostat import HaierBoilerThermostat
+from .device_gb import HaierGB
 from .device_wh import HaierWH
 from .entity import HaierEntity, async_setup_platform
 
 
 async def async_setup_entry(hass: HomeAssistant, config_entry, async_add_entities) -> None:
     async_setup_platform(hass, config_entry, async_add_entities, "water_heater")
+
+
+class HaierBoilerTank(HaierBoilerThermostat, WaterHeaterEntity):
+    """Temperature of the boiler's hot-water tank, independent of space heating."""
+
+    _circuit = "dhw"
+    _attr_translation_key = "boiler_tank"
+    _attr_icon = "mdi:water-boiler"
+    _attr_supported_features = WaterHeaterEntityFeature.TARGET_TEMPERATURE
+
+    def __init__(self, device: HaierGB) -> None:
+        super().__init__(device)
+        self._attr_unique_id = f"{device.device_id}_{device.device_model}_dhw_water_heater"
+
+    @property
+    def current_operation(self) -> str | None:
+        enabled = self._device.circuit_enabled(self._circuit)
+        if enabled is None:
+            return None
+        return STATE_ON if enabled else STATE_OFF
 
 
 # https://developers.home-assistant.io/docs/core/entity/water-heater
