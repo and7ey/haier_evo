@@ -299,6 +299,66 @@ async def test_heating_action_requires_unambiguous_burner_readings(
         await stop(hass, entry)
 
 
+@pytest.mark.parametrize(("dump", "prefix", "power", "ch", "dhw"), [
+    (DUMP, PREFIX, "101", "125", "156"),
+    (GREENLINE, GREENLINE_PREFIX, "60", "71", "66"),
+])
+async def test_boiler_power_uses_the_read_only_view_of_evo_on_off_status(
+    hass, aioclient_mock, ws_factory, dump, prefix, power, ch, dhw,
+):
+    entry = await start(hass, aioclient_mock, ws_factory, dump)
+    try:
+        ws = ws_factory.current
+        mac = dump["devices"][0]["device_id"]
+        sensor = eid(hass, "binary_sensor", f"{prefix}_power")
+        assert hass.states.get(sensor).state == "on"
+        assert eid(hass, "switch", f"{prefix}_power") is None
+        for properties, expected in (
+            ({ch: "0", dhw: "1"}, "on"),
+            ({ch: "1", dhw: "0"}, "on"),
+            ({power: "0"}, "off"),
+            ({power: None}, STATE_UNKNOWN),
+            ({power: "1"}, "on"),
+            ({power: "2"}, STATE_UNKNOWN),
+            ({power: "true"}, "on"),
+        ):
+            ws.feed({"event": "status", "macAddress": mac, "payload": {"statuses": [{"properties": properties}]}})
+            await hass.async_block_till_done()
+            assert hass.states.get(sensor).state == expected
+
+        ws.feed({"event": "deviceStatusEvent", "macAddress": mac, "payload": {"status": "OFFLINE"}})
+        await hass.async_block_till_done()
+        assert hass.states.get(sensor).state == STATE_UNAVAILABLE
+        assert ws.sent == []
+    finally:
+        await stop(hass, entry)
+
+
+async def test_techline_turning_off_the_last_circuit_keeps_cloud_connection(hass, aioclient_mock, ws_factory):
+    """TechLine after turning off heating with DHW already off (#133, 27 Dec)."""
+    dump = deepcopy(DUMP)
+    control = dump["devices"][0]["backend_data"]["smartDeviceControl"]
+    control["status"] = "TURNED_OFF"
+    # Evo switched off the boiler but kept the heating flag and its setpoint.
+    values = {"101": "0", "125": "1", "156": "0", "5": "50", "7": "65", "107": "0", "31": "0", "15": "-0.50"}
+    for attr in control["attributes"]:
+        if attr["name"] in values:
+            attr["currentValue"] = values[attr["name"]]
+
+    entry = await start(hass, aioclient_mock, ws_factory, dump)
+    try:
+        assert hass.states.get(eid(hass, "binary_sensor", f"{PREFIX}_power")).state == "off"
+        assert hass.states.get(eid(hass, "binary_sensor", f"{PREFIX}_connected")).state == "on"
+        heating = hass.states.get(eid(hass, "climate", f"{PREFIX}_ch_climate"))
+        assert heating.state == "off" and heating.attributes["hvac_action"] == "off"
+        assert heating.attributes["current_temperature"] == 50 and heating.attributes["temperature"] is None
+        assert hass.states.get(eid(hass, "water_heater", f"{PREFIX}_dhw_water_heater")).state == "off"
+        assert hass.states.get(eid(hass, "number", f"{PREFIX}_ch_setpoint")).state == STATE_UNAVAILABLE
+        assert ws_factory.current.sent == []
+    finally:
+        await stop(hass, entry)
+
+
 @pytest.mark.parametrize(("dump", "prefix"), [(DUMP, PREFIX), (GREENLINE, GREENLINE_PREFIX)])
 async def test_boiler_diagnostics_use_live_alarms_and_evo_firmware_settings(
     hass, aioclient_mock, ws_factory, dump, prefix,

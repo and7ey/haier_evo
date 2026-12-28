@@ -169,6 +169,7 @@ def test_live_model_change_waits_for_a_new_device_before_using_its_codes(discove
     techline.update_from_backend(greenline)
     push(techline, {"5": "56"})
     assert techline.device_model == "TechLine S 1.24TW"
+    assert techline.power_on is None
     assert techline.flame is None and techline.burner_modulation is None
     for circuit in ("ch", "dhw"):
         assert techline.current_temperature(circuit) is None
@@ -233,6 +234,22 @@ async def test_evo_locks_are_checked_again_when_writing(discover, snapshot, prop
             with pytest.raises(HomeAssistantError):
                 await boiler.set_temperature(circuit, 50)
     boiler._haier.async_send.assert_not_awaited()
+
+
+@pytest.mark.parametrize("offer", [False, True])
+def test_cached_firmware_offer_needs_a_fresh_description(discover, snapshot, offer):
+    boiler = discover(deepcopy(snapshot))
+    boiler.synced = False
+    push(boiler, {"5": "40"})
+    assert boiler.firmware_update is None
+    assert boiler.power_on is None
+    boiler.update_from_backend(deepcopy(snapshot), requested_at=boiler.changed_at - 1)
+    assert boiler.firmware_update is None
+    snapshot["smartDeviceControl"]["settings"]["firmware"]["updateRequired"] = offer
+    boiler.update_from_backend(snapshot)
+    push(boiler, {"5": "41"})
+    assert boiler.firmware_update is offer
+    assert boiler.power_on is True
 
 
 async def test_incomplete_cached_state_and_stale_rest_cannot_reenable_writes(discover, snapshot):
