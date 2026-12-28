@@ -40,6 +40,8 @@ class HaierAC(HaierDevice):
         self.target_temperature: float | None = None
         self.target_temperature_step: float = 1.0
         self.status = None
+        self.power_reports = 0
+        self._power_request = 0
         self.mode = None
         self.fan_mode = None
         self.swing_horizontal_mode = None
@@ -134,6 +136,7 @@ class HaierAC(HaierDevice):
         if attr.name == "current_temperature":
             self.current_temperature = parsefloat(value, self.current_temperature)
         elif attr.name == "status":
+            self.power_reports += 1
             self.status = 1 if parsebool(str(value)) else 0
         elif attr.name == "target_temperature":
             self.target_temperature = parsefloat(value, self.target_temperature)
@@ -215,7 +218,10 @@ class HaierAC(HaierDevice):
         return data
 
     async def _send_commands(self, commands: list[dict]) -> None:
+        request = self._power_request
         await super()._send_commands(commands)
+        if request != self._power_request:
+            return  # A newer on/off call took over while this one waited.
         # Keep modifiers honest until the unit echoes the new state.
         for command in commands:
             if command.get("commandName") is not None:
@@ -363,6 +369,9 @@ class HaierAC(HaierDevice):
                 setpoint = [{"commandName": self.config["target_temperature"], "value": format_number(deferred)}]
         # Always send status=on: our idea of "already on" may be stale, and
         # then a mode change alone does not start the unit (MaxSezin fork).
+        reports = self.power_reports
+        self._power_request += 1
+        request = self._power_request
         try:
             await self._send_commands([
                 *power_on,
@@ -370,13 +379,19 @@ class HaierAC(HaierDevice):
                 *setpoint,
             ])
         except HaierCommandRejected:
-            if not (believed_on and (mode_commands or setpoint)):
+            if request != self._power_request or not (believed_on and (mode_commands or setpoint)):
                 raise
             # The cloud may refuse "power on" for a unit that runs already
             # (errNo 22), and the rest of the group with it: without it.
             _LOGGER.debug("%s: power on refused for a running unit, sending the rest alone", self.device_name)
             await self._send_commands([*mode_commands, *setpoint])
-        self.status = 1
+        if request != self._power_request:
+            return
+        # A reconnect can report OFF while the call waits for an ACK (#136).
+        # Keep that live reading in HA. _raw still allows the automation to
+        # set fan speed for the pending turn-on.
+        if self.power_reports == reports:
+            self.status = 1
         if mode_commands:
             self.mode = mode
         if setpoint:
@@ -391,10 +406,13 @@ class HaierAC(HaierDevice):
             self.target_temperature = value
 
     async def switch_off(self) -> None:
+        self._power_request += 1
+        request = self._power_request
         await self._send_commands([
             *self._status_commands("off"),
         ])
-        self.status = 0
+        if request == self._power_request:
+            self.status = 0
 
     async def set_fan_mode(self, value: str) -> None:
         self._check_writable("fan_mode", value)
