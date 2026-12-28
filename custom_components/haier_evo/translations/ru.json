@@ -43,7 +43,7 @@
     "entity": {
         "binary_sensor": {
             "boiler_power": {
-                "name": "Питание котла"
+                "name": "Состояние котла в Evo"
             },
             "boiler_flame": {
                 "name": "Пламя горелки"

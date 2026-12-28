@@ -225,7 +225,7 @@ class HaierGB(HaierDevice):
 
     @property
     def power_on(self) -> bool | None:
-        """Main power as reported by Evo, independent of both circuits and the flame."""
+        """Evo's on/off state. A TURNED_OFF boiler can still be connected (#133)."""
         if _model(self.status_data) != self.device_model:
             return None
         return self._linked_flag("onOffStatus", "power", "power", "value")
