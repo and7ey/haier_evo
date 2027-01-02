@@ -978,7 +978,7 @@ class Haier:
 
         Catches the session that accepts writes but no longer delivers them,
         which a heartbeat cannot see (#89, idea from the JampireX fork).
-        Read back boiler setpoints and laundry starts without replaying them.
+        Read back boiler commands and laundry starts without replaying them.
         """
         mac = str(payload.get("macAddress") or "").lower()
         device = self.get_device_by_id(mac)

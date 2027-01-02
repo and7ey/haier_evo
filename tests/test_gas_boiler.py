@@ -43,6 +43,7 @@ def test_other_gas_boiler_models_remain_unmapped(discover, snapshot, model):
     snapshot["smartDeviceControl"]["info"]["model"] = model
     device = discover(snapshot)
     assert device.create_entities_climate() == []
+    assert device.create_entities_switch() == []
     assert device.create_entities_water_heater() == []
     assert device.create_entities_number() == []
     assert device.create_entities_sensor() == []
@@ -163,6 +164,70 @@ def test_hidden_greenline_thermometer_leaves_other_readings_and_setpoints_availa
     assert boiler.can_set_temperature("dhw")
 
 
+@pytest.mark.parametrize("damage", ["hidden", "wrong_status", "conflict", "read_only", "group", "not_boolean"])
+def test_eco_needs_a_visible_control_and_a_matching_writable_flag(discover, snapshot, damage):
+    screen = snapshot["device"]["chControl"]["eco"]
+    screen["link"] = {"name": "142", "type": "LIST"}
+    boiler = discover(deepcopy(snapshot))
+    assert boiler.can_set_eco()
+    attr = next(a for a in snapshot["smartDeviceControl"]["attributes"] if a["name"] == "142")
+    if damage == "hidden":
+        screen["isVisible"] = False
+    elif damage == "wrong_status":
+        screen["statusLink"]["description"] = "anotherMode"
+    elif damage == "conflict":
+        screen["link"]["name"] = "101"
+    elif damage == "read_only":
+        attr["writable"] = False
+    elif damage == "group":
+        attr["operationType"] = "G"
+    else:
+        attr["list"]["data"].append({"data": "2"})
+    assert boiler.described_differently(snapshot)
+    boiler.update_from_backend(snapshot)
+    assert not boiler.can_set_eco()
+    assert boiler.create_entities_switch() == []
+    assert boiler.can_set_temperature("dhw")
+
+
+@pytest.mark.parametrize(("properties", "alarms"), [
+    ({"101": "0"}, []), ({"125": "0"}, []), ({"127": "1"}, []), ({"127": None}, []),
+    ({"142": None}, []), ({"142": "2"}, []), ({}, ["ignitionErr"]), ({}, None),
+])
+async def test_eco_rechecks_locks_and_rejects_unknown_state(discover, snapshot, properties, alarms):
+    boiler = discover(snapshot)
+    (eco,) = boiler.create_entities_switch()
+    assert eco.available
+    push(boiler, properties, alarms=alarms)
+    assert not eco.available
+    with pytest.raises(HomeAssistantError) as err:
+        await boiler.set_eco_on(True)
+    assert err.value.translation_key == "boiler_eco_unavailable"
+    boiler._haier.async_send.assert_not_awaited()
+
+
+async def test_eco_can_be_turned_off_with_hot_water_disabled_as_in_issue_142(discover, snapshot):
+    values = {"142": "1", "5": "45", "7": "45", "156": "0", "15": "-0.50"}
+    for attr in snapshot["smartDeviceControl"]["attributes"]:
+        if attr["name"] in values:
+            attr["currentValue"] = values[attr["name"]]
+    boiler = discover(snapshot)
+    (eco,) = boiler.create_entities_switch()
+    assert eco.available and eco.is_on
+    assert not boiler.can_set_temperature("ch") and not boiler.can_set_temperature("dhw")
+    await boiler.set_eco_on(False)
+    boiler._haier.async_send.assert_awaited_once()
+    assert boiler._haier.async_send.await_args.args[0]["command"] == {"commandName": "142", "value": "0"}
+
+
+def test_eco_needs_its_own_write_rules(discover, snapshot):
+    for rule in snapshot["smartDeviceControl"]["modifiers"]:
+        rule["actions"] = [action for action in rule["actions"] if action["name"] != "142"]
+    boiler = discover(snapshot)
+    assert boiler.can_set_temperature("ch")
+    assert not boiler.can_set_eco()
+
+
 def test_live_model_change_waits_for_a_new_device_before_using_its_codes(discover, snapshot, greenline):
     techline = discover(snapshot)
     assert techline.described_differently(greenline)
@@ -170,6 +235,7 @@ def test_live_model_change_waits_for_a_new_device_before_using_its_codes(discove
     push(techline, {"5": "56"})
     assert techline.device_model == "TechLine S 1.24TW"
     assert techline.power_on is None
+    assert not techline.can_set_eco()
     assert techline.flame is None and techline.burner_modulation is None
     for circuit in ("ch", "dhw"):
         assert techline.current_temperature(circuit) is None
@@ -183,10 +249,13 @@ def test_live_model_change_waits_for_a_new_device_before_using_its_codes(discove
 def test_offline_device_and_disconnected_websocket_disable_commands(discover, snapshot):
     boiler = discover(snapshot)
     boiler.on_message({"event": "deviceStatusEvent", "payload": {"status": "OFFLINE"}})
+    assert not boiler.can_set_eco()
     assert not boiler.can_set_temperature("ch")
     boiler.on_message({"event": "deviceStatusEvent", "payload": {"status": "ONLINE"}})
+    assert boiler.can_set_eco()
     assert boiler.can_set_temperature("ch")
     boiler._haier.connected = False
+    assert not boiler.can_set_eco()
     assert not boiler.can_set_temperature("dhw")
 
 
@@ -258,14 +327,17 @@ async def test_incomplete_cached_state_and_stale_rest_cannot_reenable_writes(dis
     assert boiler.can_set_temperature("ch")
     boiler.synced = False  # restored at startup from the cached description
     assert not boiler.can_set_temperature("ch")
+    assert not boiler.can_set_eco()
     push(boiler, {"5": "40"})
     assert not boiler.can_set_temperature("ch")
+    assert not boiler.can_set_eco()
     assert not problem.available
     boiler.update_from_backend(deepcopy(snapshot))
     assert problem.available and not problem.is_on
     assert boiler.can_set_temperature("ch")
     push(boiler, {"125": "0"})
     boiler.update_from_backend(snapshot, requested_at=boiler.changed_at - 1)
+    assert not boiler.can_set_eco()
     with pytest.raises(HomeAssistantError):
         await boiler.set_temperature("ch", 45)
     boiler._haier.async_send.assert_not_awaited()

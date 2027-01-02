@@ -1,4 +1,4 @@
-"""TechLine and GreenLine sensors and setpoint services through Home Assistant."""
+"""TechLine and GreenLine sensors and controls through Home Assistant."""
 from __future__ import annotations
 
 import asyncio
@@ -145,12 +145,40 @@ async def test_thermostats_refuse_mode_changes_and_invalid_temperatures(hass, ai
         await stop(hass, entry)
 
 
+async def test_techline_eco_waits_for_evo_and_only_locks_the_heating_setpoint(hass, aioclient_mock, ws_factory):
+    entry = await start(hass, aioclient_mock, ws_factory, DUMP)
+    try:
+        ws = ws_factory.current
+        eco = eid(hass, "switch", f"{PREFIX}_eco")
+        heating = eid(hass, "number", f"{PREFIX}_ch_setpoint")
+        tank = eid(hass, "number", f"{PREFIX}_dhw_setpoint")
+        assert hass.states.get(eco).state == "off"
+        for before, after, value in (("off", "on", "1"), ("on", "off", "0")):
+            await hass.services.async_call("switch", f"turn_{after}", {"entity_id": eco}, blocking=True)
+            assert ws.sent[-1]["macAddress"] == MAC
+            assert ws.sent[-1]["command"] == {"commandName": "142", "value": value}
+            assert hass.states.get(eco).state == before
+
+            ws.feed({"event": "status", "macAddress": MAC, "payload": {"statuses": [{"properties": {"142": value}}]}})
+            await hass.async_block_till_done()
+            assert hass.states.get(eco).state == after
+            assert float(hass.states.get(tank).state) == 50
+            if after == "on":
+                assert hass.states.get(heating).state == STATE_UNAVAILABLE
+            else:
+                assert float(hass.states.get(heating).state) == 49
+        assert len(ws.sent) == 2
+    finally:
+        await stop(hass, entry)
+
+
 async def test_thermostat_modes_and_cloud_locks_follow_each_circuit(hass, aioclient_mock, ws_factory):
     entry = await start(hass, aioclient_mock, ws_factory, DUMP)
     try:
         ws = ws_factory.current
         heating = eid(hass, "climate", f"{PREFIX}_ch_climate")
         tank = eid(hass, "water_heater", f"{PREFIX}_dhw_water_heater")
+        eco = eid(hass, "switch", f"{PREFIX}_eco")
 
         async def update(properties, **extra):
             ws.feed({"event": "status", "macAddress": MAC, "payload": {"statuses": [
@@ -160,6 +188,7 @@ async def test_thermostat_modes_and_cloud_locks_follow_each_circuit(hass, aiocli
 
         # A flame may be heating the tank alone. Do not equate it with central heating.
         await update({"125": "0", "107": "1"})
+        assert hass.states.get(eco).state == STATE_UNAVAILABLE
         ch = hass.states.get(heating)
         assert ch.state == "off" and ch.attributes["hvac_modes"] == ["off"]
         assert ch.attributes["hvac_action"] == "off"
@@ -170,9 +199,11 @@ async def test_thermostat_modes_and_cloud_locks_follow_each_circuit(hass, aiocli
 
         # Eco locks heating, then the limits and both targets recover live.
         await update({"125": "1", "142": "1", "9": "65"})
+        assert hass.states.get(eco).state == "on"
         assert hass.states.get(heating).state == "heat"
         assert hass.states.get(heating).attributes["temperature"] is None
         await update({"142": "0", "156": "0"})
+        assert hass.states.get(eco).state == "off"
         assert hass.states.get(heating).attributes["temperature"] == 49
         assert hass.states.get(heating).attributes["max_temp"] == 65
         assert hass.states.get(tank).state == "off"
@@ -181,6 +212,7 @@ async def test_thermostat_modes_and_cloud_locks_follow_each_circuit(hass, aiocli
             await hass.services.async_call("water_heater", "set_temperature", {"entity_id": tank, "temperature": 51}, blocking=True)
 
         await update({"156": "1"}, alarms=["ignitionErr"])
+        assert hass.states.get(eco).state == STATE_UNAVAILABLE
         for entity_id in (tank, heating):
             assert hass.states.get(entity_id).attributes["temperature"] is None
         await update({"100": "0", "125": None}, alarms=[])
@@ -410,6 +442,7 @@ async def test_boilers_in_one_account_keep_their_own_attribute_codes(hass, aiocl
         assert "ch_temp_control_mode" not in greenline.attributes
         assert "external_thermostat" not in greenline.attributes
         assert eid(hass, "sensor", f"{GREENLINE_PREFIX}_burner_modulation") is None
+        assert eid(hass, "switch", f"{GREENLINE_PREFIX}_eco") is None
         # Code 5 measures heating water on TechLine but sets the tank target on GreenLine.
         ws.feed({"event": "status", "macAddress": GREENLINE_MAC, "payload": {"statuses": [
             {"properties": {"0": "61.5", "5": "57", "53": "0"}},
