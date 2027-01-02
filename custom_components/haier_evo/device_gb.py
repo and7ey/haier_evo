@@ -9,6 +9,7 @@ from . import const as C  # noqa: N812
 from .device import HaierCommandLocked, HaierDevice, _norm, device_part, format_number
 
 TECHLINE = "TechLine S 1.24TW"
+TECHLINE_ECO = "142"
 SUPPORTED_MODELS = (TECHLINE, "GreenLine 1.30 TiW")
 CIRCUITS = ("ch", "dhw")
 TEMPERATURE_ROLES = {
@@ -42,6 +43,32 @@ def _flag(value: Any) -> bool | None:
 def _model(data: Any) -> str:
     model = _field(device_part(data), "info", "model")
     return model if isinstance(model, str) else ""
+
+
+def _has_eco(data: Any) -> bool:
+    """TechLine reports outMode=0 in #133 and 1 with Eco enabled in #142."""
+    screen = _field(data, "device", "chControl", "eco")
+    status = _field(screen, "statusLink")
+    if (_model(data) != TECHLINE or _field(screen, "isVisible") is not True
+            or _field(status, "description") != "outMode" or _field(status, "type") != "LIST"
+            or _field(status, "name") != TECHLINE_ECO):
+        return False
+    # Diagnostics redact link. A live command link must agree with the writable status.
+    link = _field(screen, "link")
+    if isinstance(link, dict):
+        if link.get("name") != TECHLINE_ECO or link.get("type") not in (None, "LIST"):
+            return False
+    elif link not in (None, "**REDACTED**", TECHLINE_ECO):
+        return False
+    matches = [a for a in device_part(data).get("attributes") or [] if _field(a, "name") == TECHLINE_ECO]
+    if len(matches) != 1:
+        return False
+    attr = matches[0]
+    options = _field(attr, "list", "data")
+    return (attr.get("type") == "LIST" and attr.get("operationType") == "I"
+            and attr.get("readable") is True and attr.get("writable") is True and not attr.get("invisible")
+            and isinstance(options, list) and len(options) == 2
+            and {_flag(_field(item, "data")) for item in options} == {True, False})
 
 
 def _burner_codes(data: Any) -> dict[str, str]:
@@ -124,7 +151,7 @@ class HaierGB(HaierDevice):
                        for attr in device_part(data).get("attributes") or []
                        if isinstance(attr, dict) and attr.get("name") in codes.values())
         return (*HaierDevice.description_signature(data), tuple(sorted(codes.items())), tuple(flags),
-                tuple(sorted(_burner_codes(data).items())))
+                tuple(sorted(_burner_codes(data).items())), _has_eco(data))
 
     @property
     def config(self) -> CFG.HaierDeviceConfig:
@@ -136,6 +163,7 @@ class HaierGB(HaierDevice):
         self._boiler_config = CFG.HaierDeviceConfig("GB")
         self._codes = _temperature_codes(data)
         self._burner = _burner_codes(data)
+        self._has_eco = _has_eco(data)
         for attr in device_part(data).get("attributes") or []:
             if isinstance(attr, dict):
                 self._apply_value(attr.get("name"), attr.get("currentValue"))
@@ -149,6 +177,7 @@ class HaierGB(HaierDevice):
         same_model = _model(data) == self.device_model
         self._codes = _temperature_codes(data) if same_model else {}
         self._burner = _burner_codes(data) if same_model else {}
+        self._has_eco = same_model and _has_eco(data)
         super().update_from_backend(data, requested_at=requested_at)
 
     def _handle_status_update(self, received_message: dict) -> None:
@@ -289,21 +318,35 @@ class HaierGB(HaierDevice):
         attr = self._attr(circuit, "targetTemperatureDefault")
         return attr if attr.get("writable") is True and attr.get("operationType") == "I" else {}
 
-    def can_set_temperature(self, circuit: str) -> bool:
-        target = self._writable_target(circuit)
-        if (not target or not self.available or not self.connected or not self._haier.connected
+    def _can_write(self, circuit: str, code: str) -> bool:
+        if (not self.available or not self.connected or not self._haier.connected
                 or device_part(self.status_data).get("status") != "ONLINE"
-                or not self.circuit_enabled(circuit)
-                or not self.alarms_known or self.link_status == "LOST" or self.temperature_bounds(circuit) is None
-                or self.target_temperature(circuit) is None):
+                or not self.circuit_enabled(circuit) or not self.alarms_known or self.link_status == "LOST"):
             return False
-        # Only enable a circuit whose cloud description supplies its write locks.
-        code = str(target["name"])
+        # Eco locks the heating setpoint, but must remain switchable itself.
         rules = device_part(self.status_data).get("modifiers")
         return (isinstance(rules, list)
                 and any(_field(action, "name") == code and _field(action, "writable") is False
+                        and "W" in str(_field(action, "rewriteFields"))
                         for rule in rules for action in _field(rule, "actions") or [])
                 and code not in self._modifier_locks()[0])
+
+    @property
+    def eco_on(self) -> bool | None:
+        return _flag(self._raw.get(TECHLINE_ECO)) if self._has_eco else None
+
+    def can_set_eco(self) -> bool:
+        return self.eco_on is not None and self._can_write("ch", TECHLINE_ECO)
+
+    async def set_eco_on(self, enabled: bool) -> None:
+        if not self.can_set_eco():
+            raise HaierCommandLocked(translation_domain=C.DOMAIN, translation_key="boiler_eco_unavailable")
+        await self._send_single_command({"commandName": TECHLINE_ECO, "value": "1" if enabled else "0"})
+
+    def can_set_temperature(self, circuit: str) -> bool:
+        target = self._writable_target(circuit)
+        return (bool(target) and self.temperature_bounds(circuit) is not None
+                and self.target_temperature(circuit) is not None and self._can_write(circuit, str(target["name"])))
 
     async def set_temperature(self, circuit: str, value: float) -> None:
         limits = self.temperature_bounds(circuit)
@@ -331,6 +374,11 @@ class HaierGB(HaierDevice):
         from .climate import HaierBoilerHeating
 
         return [HaierBoilerHeating(self)] if self._writable_target("ch") else []
+
+    def create_entities_switch(self) -> list:
+        from .switch import HaierBoilerEcoSwitch
+
+        return [HaierBoilerEcoSwitch(self)] if self._has_eco else []
 
     def create_entities_water_heater(self) -> list:
         from .water_heater import HaierBoilerTank

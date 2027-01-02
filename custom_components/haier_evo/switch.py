@@ -34,6 +34,21 @@ class HaierSwitch(HaierEntity, SwitchEntity):
         return bool(getattr(self._device, self._device_attr_name, None))
 
 
+class HaierBoilerEcoSwitch(HaierSwitch):
+    _device: api.HaierGB
+    _attr_icon = "mdi:leaf"
+    _attr_translation_key = "boiler_eco"
+
+    def __init__(self, device: api.HaierGB) -> None:
+        super().__init__(device)
+        self._device_attr_name = "eco_on"
+        self._attr_unique_id = f"{device.device_id}_{device.device_model}_eco"
+
+    @property
+    def available(self) -> bool:
+        return self._device.can_set_eco()
+
+
 class HaierACFeatureSwitch(HaierSwitch):
     """An on/off feature of an AC, named as the Haier app names it (1.5).
 

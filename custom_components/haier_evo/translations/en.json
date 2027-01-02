@@ -151,6 +151,11 @@
                 }
             }
         },
+        "switch": {
+            "boiler_eco": {
+                "name": "ECO mode"
+            }
+        },
         "number": {
             "boiler_ch_setpoint": {
                 "name": "Heating water setpoint"
@@ -202,7 +207,10 @@
     },
     "exceptions": {
         "boiler_mode_read_only": {
-            "message": "Change the boiler mode in Evo. Set only the temperature in Home Assistant."
+            "message": "Turn boiler circuits on or off in Evo. Omit the mode when setting the temperature."
+        },
+        "boiler_eco_unavailable": {
+            "message": "Heating ECO mode cannot be changed right now"
         },
         "boiler_setpoint_unavailable": {
             "message": "The temperature setpoint for this circuit cannot be changed right now"

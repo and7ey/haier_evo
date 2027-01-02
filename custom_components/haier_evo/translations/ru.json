@@ -151,6 +151,11 @@
                 }
             }
         },
+        "switch": {
+            "boiler_eco": {
+                "name": "Режим ECO"
+            }
+        },
         "number": {
             "boiler_ch_setpoint": {
                 "name": "Заданная температура воды в контуре отопления"
@@ -202,7 +207,10 @@
     },
     "exceptions": {
         "boiler_mode_read_only": {
-            "message": "Режим котла можно изменить в Evo. В Home Assistant задайте только температуру."
+            "message": "Включайте и выключайте контуры котла в Evo. Для регулировки температуры уберите параметр режима."
+        },
+        "boiler_eco_unavailable": {
+            "message": "Сейчас нельзя переключить режим ECO отопления"
         },
         "boiler_setpoint_unavailable": {
             "message": "Сейчас нельзя изменить заданную температуру этого контура"

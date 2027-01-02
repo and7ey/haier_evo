@@ -1,5 +1,5 @@
 {
-  "_": "TechLine S 1.24TW, issue #133. Temperature and burner readings, controls and applicable write locks from the first diagnostic. Synthetic discovery page and identifier.",
+  "_": "TechLine S 1.24TW, issue #133, with the Eco screen and its write locks from #142. Synthetic discovery page and identifier.",
   "backend_data": {
     "presentation": {
       "layout": {
@@ -365,7 +365,8 @@
               },
               "actions": [
                 {"name": "7", "rewriteFields": "W", "writable": false},
-                {"name": "16", "rewriteFields": "W", "writable": false}
+                {"name": "16", "rewriteFields": "W", "writable": false},
+                {"name": "142", "rewriteFields": "W", "writable": false}
               ]
             },
             {
@@ -377,7 +378,8 @@
               },
               "actions": [
                 {"name": "7", "rewriteFields": "W", "writable": false},
-                {"name": "16", "rewriteFields": "W", "writable": false}
+                {"name": "16", "rewriteFields": "W", "writable": false},
+                {"name": "142", "rewriteFields": "W", "writable": false}
               ]
             },
             {
@@ -394,6 +396,15 @@
                 "alarms": []
               },
               "actions": [{"name": "7", "rewriteFields": "W", "writable": false}]
+            },
+            {
+              "priority": 6,
+              "trigger": {
+                "operator": "AND",
+                "conditions": {"condition": [{"mode": "125", "values": ["false"]}]},
+                "alarms": []
+              },
+              "actions": [{"name": "142", "rewriteFields": "W", "writable": false}]
             },
             {
               "priority": 5,
@@ -440,6 +451,11 @@
             }
           },
           "chControl": {
+            "eco": {
+              "isVisible": true,
+              "link": "**REDACTED**",
+              "statusLink": {"type": "LIST", "name": "142", "description": "outMode"}
+            },
             "control": {
               "targetTemperatureDefault": {"type": "STEP", "name": "7", "description": "chTargetTemperature"},
               "targetTemperatureMin": {"type": "STEP", "name": "8", "description": "chTargetTemperatureMin"},
